@@ -159,7 +159,6 @@ def main():
     cases = load_config(args.config)
 
     os.makedirs(os.path.join(ROOT, 'trace'), exist_ok=True)
-    os.makedirs(os.path.join(ROOT, 'log'), exist_ok=True)
 
     route_path = os.path.join(ROOT, 'sumo', 'scene', 'scene.rou.xml')
     with open(route_path, 'r') as route_file:
@@ -173,20 +172,21 @@ def main():
                 for case in active_cases:
                     rng_run = RNG_RUN_BASE + run - 1
                     forwarding = 'geocast' if case['geocast'] else 'broadcast'
+                    trace_name = (
+                        f"g-{case['geocast']}-p-{fmt(probability)}-d-{fmt(case['degradation'])}-run-{run}.csv"
+                    )
+                    trace_path = os.path.join('trace', trace_name)
                     simulation = (
                         f"scene --RngRun={rng_run} --startTime={START_TIME} "
                         f"--stopTime={STOP_TIME} --degradation={fmt(case['degradation'])} "
-                        f"--forwarding={forwarding} --enableHello"
-                    )
-                    log_path = os.path.join(
-                        ROOT, 'log',
-                        f"g-{case['geocast']}-p-{fmt(probability)}-d-{fmt(case['degradation'])}-run-{run}.log",
+                        f"--forwarding={forwarding} --enableHello "
+                        f"--alertTrace={trace_path}"
                     )
                     print('-' * 50)
                     print("Execute:", simulation)
                     print('-' * 50)
                     start_time = time.perf_counter()
-                    run_command([os.path.join(ROOT, 'tools', 'sim'), simulation, log_path])
+                    run_command(['./waf', '--run=' + simulation])
                     elapsed_time = time.perf_counter() - start_time
                     print(f"Took: {elapsed_time:.4f} seconds")
     finally:

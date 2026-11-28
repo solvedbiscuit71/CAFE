@@ -99,9 +99,6 @@ Forwarder::OnIncomingAlert(const Data& data, const FaceEndpoint& ingress)
   using namespace ns3;
   NFD_LOG_DEBUG("in=" << ingress.face.getId() << " alert=" << data.getName());
 
-  // extract ZoR
-  auto zor = extractZoR(data);
-
   // resolve the ns-3 Node and Context
   uint32_t nodeId = Simulator::GetContext();
 
@@ -120,6 +117,11 @@ Forwarder::OnIncomingAlert(const Data& data, const FaceEndpoint& ingress)
     NFD_LOG_DEBUG("in=" << ingress << " alert=" << data.getName() << " decision=drop since either node or ctx is nullptr");
     return false;
   }
+
+  ctx->EmitAlertIncoming(node->GetId(), data.getName());
+
+  // extract ZoR
+  auto zor = extractZoR(data);
 
   // if ZoR is nullptr, then alert is local scoped
   if (zor == nullptr) {
@@ -289,6 +291,7 @@ Forwarder::AlertVehicleHandler(const Data& data, const FaceEndpoint& ingress,
 
     } else {
       NFD_LOG_DEBUG("in=" << ingress << " alert=" << data.getName() << " decision=drop because duplicate alert");
+      ctx->EmitAlertDuplicate(node->GetId(), name);
     }
     return false;
   } else {
@@ -363,6 +366,7 @@ Forwarder::AlertRsuHandler(const Data& data, const FaceEndpoint& ingress,
   // is duplicate?
   if (as->IsDuplicate(name)) {
     NFD_LOG_DEBUG("in=" << ingress << " alert=" << data.getName() << " decision=drop because duplicate alert");
+    ctx->EmitAlertDuplicate(node->GetId(), name);
     return false;
   } else {
     // don't care about sender type and sender position

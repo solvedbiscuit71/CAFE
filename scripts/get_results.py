@@ -6,7 +6,10 @@ from collections import defaultdict
 import statistics as stats
 
 # an alert is considered satisfiable if delay is less than 10ms
-LOG_NAME_RE = re.compile(r'^g-(?P<geocast>[01])-p-(?P<probability>[0-9.]+)-d-(?P<degradation>[0-9.]+)-run-(?P<run>[0-9]+)\.log$')
+TRACE_NAME_RE = re.compile(
+    r'^g-(?P<geocast>[01])-p-(?P<probability>[0-9.]+)'
+    r'-d-(?P<degradation>[0-9.]+)-run-(?P<run>[0-9]+)\.csv$'
+)
 REQUIRED_DELAY_IN_MS = 10
 
 def compute_moe(data, *, confidence=0.95):
@@ -25,7 +28,7 @@ def compute_moe(data, *, confidence=0.95):
     margin_of_error = t_crit * sem
     return margin_of_error
 
-def analyze_ns3_logs(log_file_path, *, verbose=False):
+def analyze_alert_trace(trace_file_path, *, verbose=False):
     # alert_data[name] = {'start_time': float, 'veh_count': int, 'receivers': set(), 'delays': []}
     alert_data = {}
 
@@ -33,50 +36,33 @@ def analyze_ns3_logs(log_file_path, *, verbose=False):
     duplicate_drops = 0
     incoming_alerts = 0
 
-    # Regex patterns
-    producer_re = re.compile(r"\+(?P<time>[\d\.]+)s\s+(?P<node>\d+)\s+ndn\.RandomAlertProducer.*Send alert=(?P<name>\S+)\s+vehCount=(?P<vc>\d+)")
-    consumer_re = re.compile(r"\+(?P<time>[\d\.]+)s\s+(?P<node>\d+)\s+ndn\.AlertConsumer.*Received alert:\s+(?P<name>\S+)")
-    dup_drop_re = re.compile(r"\+(?P<time>[\d\.]+)s\s+(?P<node>\d+)\s+caf\.Forwarder:AlertVehicleHandler\(\):\s+\[DEBUG\]\s+in=\(\d+,\d+\)\s+alert=(?P<name>/alert/emergency\S+)\s+decision=drop because duplicate alert")
-    incoming_alert_re = re.compile(r"\+(?P<time>[\d\.]+)s\s+(?P<node>\d+)\s+caf\.Forwarder:OnIncomingAlert\(\):\s+\[(?P<level>\w+)\]\s+in=(?P<face>\d+)\s+alert=(?P<name>/alert/emergency\S+)")
-    
-    with open(log_file_path, 'r') as f:
+    with open(trace_file_path, 'r') as f:
         for line in f:
-            # if producer
-            if p_match := producer_re.search(line):
-                name = p_match.group('name')
+            parts = line.rstrip('\n').split(',')
+            if len(parts) != 5:
+                continue
+            event, time_s, node, name, veh_count = parts
+
+            if event == 'send':
                 alert_data[name] = {
-                    'start_time': float(p_match.group('time')),
-                    'veh_count': int(p_match.group('vc')),
+                    'start_time': float(time_s),
+                    'veh_count': int(veh_count),
                     'receivers': set(),
                     'satisified_receivers': set(),
                     'delays': []
                 }
-
-            # if consumer
-            elif c_match := consumer_re.search(line):
-                name = c_match.group('name')
-                curr_time = float(c_match.group('time'))
-                node_id = c_match.group('node')
-                
+            elif event == 'recv':
                 if name in alert_data:
-                    # Only count unique receivers for PDR
-                    if node_id not in alert_data[name]['receivers']:
-                        alert_data[name]['receivers'].add(node_id)
-                        # Calculate delay for this specific receiver (in seconds)
-                        delay = curr_time - alert_data[name]['start_time']
-                        delay_in_ms = delay * 1000
-
-                        if delay_in_ms <= REQUIRED_DELAY_IN_MS:
-                            alert_data[name]['satisified_receivers'].add(node_id)
-
-                        alert_data[name]['delays'].append(delay)
-
-            # incoming alert
-            elif incoming_alert_re.search(line):
+                    if node in alert_data[name]['receivers']:
+                        continue
+                    alert_data[name]['receivers'].add(node)
+                    delay = float(time_s) - alert_data[name]['start_time']
+                    if delay * 1000 <= REQUIRED_DELAY_IN_MS:
+                        alert_data[name]['satisified_receivers'].add(node)
+                    alert_data[name]['delays'].append(delay)
+            elif event == 'in':
                 incoming_alerts += 1
-
-            # duplicate alert
-            elif dup_drop_re.search(line):
+            elif event == 'dup':
                 duplicate_drops += 1
 
     total_packets = len(alert_data)
@@ -160,14 +146,14 @@ def combine_runs(run_metrics):
     
 def generate_results(filename):
     groups = defaultdict(list)
-    for log_filename in sorted(os.listdir('log')):
-        match = LOG_NAME_RE.match(log_filename)
+    for trace_filename in sorted(os.listdir('trace')):
+        match = TRACE_NAME_RE.match(trace_filename)
         if not match:
-            print(f"Skipping {log_filename}: expected g-<0|1>-p-<probability>-d-<degradation>-run-<run>.log")
+            print(f"Skipping {trace_filename}: expected g-<0|1>-p-<probability>-d-<degradation>-run-<run>.csv")
             continue
 
         key = (match.group('geocast'), match.group('probability'), match.group('degradation'))
-        groups[key].append(analyze_ns3_logs(os.path.join('log', log_filename)))
+        groups[key].append(analyze_alert_trace(os.path.join('trace', trace_filename)))
 
     report = []
     for (geocast, probability, degradation), run_metrics in groups.items():

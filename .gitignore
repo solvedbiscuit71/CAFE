@@ -96,4 +96,5 @@ version.cache
 .venv/
 
 *.tcl
+trace/*.csv
 results.csv

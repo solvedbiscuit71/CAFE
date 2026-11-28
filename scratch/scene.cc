@@ -17,6 +17,7 @@
 #include "model/caf-zor.hpp"
 
 #include "apps/random-alert-producer.hpp"
+#include "alert-trace.h"
 
 #include <boost/date_time/dst_rules.hpp>
 #include <algorithm>
@@ -97,6 +98,7 @@ main (int argc, char *argv[])
   bool enableHello = false;
   double threshold = 0.5;
   std::string forwarding = "geocast";
+  std::string alertTraceFile;
 
   CommandLine cmd;
   cmd.AddValue("startTime", "Start time (default: 60s)", startTime);
@@ -104,6 +106,7 @@ main (int argc, char *argv[])
   cmd.AddValue("degradation", "Fraction of RSUs to disable [0,1] (default: 0)", degradation);
   cmd.AddValue("enableHello", "Whether to enable hello messages or not (default: false)", enableHello);
   cmd.AddValue("threshold", "Probability threshold for alert producer (default: 0.5)", threshold);
+  cmd.AddValue("alertTrace", "CSV alert trace output path (empty disables tracing)", alertTraceFile);
   cmd.AddValue("forwarding", "Alert forwarding mode (geocast|broadcast) (default: geocast)", forwarding);
   cmd.Parse (argc, argv);
 
@@ -297,6 +300,34 @@ main (int argc, char *argv[])
 
     InstallApplication(node, zor, Seconds(inTime), Seconds(outTime), threshold);
     std::cout << "Install application on vehicle("<< node->GetId() <<") at="<<inTime<<"s" << std::endl;
+  }
+
+  std::unique_ptr<ndn::AlertTrace> alertTrace;
+  if (!alertTraceFile.empty()) {
+    alertTrace = std::make_unique<ndn::AlertTrace>(alertTraceFile);
+    if (!alertTrace->IsOpen()) {
+      std::cerr << "Cannot open alert trace file: " << alertTraceFile << std::endl;
+      return 1;
+    }
+
+    for (uint32_t i = 0; i < NodeList::GetNNodes(); ++i) {
+      Ptr<Node> node = NodeList::GetNode(i);
+
+      if (Ptr<caf::Context> ctx = node->GetObject<caf::Context>()) {
+        ctx->TraceConnectWithoutContext(
+            "AlertIncoming", MakeCallback(&ndn::AlertTrace::OnIncoming, alertTrace.get()));
+        ctx->TraceConnectWithoutContext(
+            "AlertDuplicate", MakeCallback(&ndn::AlertTrace::OnDuplicate, alertTrace.get()));
+      }
+
+      for (uint32_t j = 0; j < node->GetNApplications(); ++j) {
+        Ptr<Application> app = node->GetApplication(j);
+        app->TraceConnectWithoutContext(
+            "AlertSent", MakeCallback(&ndn::AlertTrace::OnSend, alertTrace.get()));
+        app->TraceConnectWithoutContext(
+            "ReceivedDatas", MakeCallback(&ndn::AlertTrace::OnReceive, alertTrace.get()));
+      }
+    }
   }
 
   // ------------------------------------------------------------

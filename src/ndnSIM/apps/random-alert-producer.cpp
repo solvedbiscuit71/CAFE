@@ -26,6 +26,9 @@ TypeId RandomAlertProducer::GetTypeId(void) {
           .SetGroupName("Caf")
           .SetParent<AlertProducer>()
           .AddConstructor<RandomAlertProducer>()
+          .AddTraceSource("AlertSent", "Emergency alert sent by the producer",
+                          MakeTraceSourceAccessor(&RandomAlertProducer::m_alertSent),
+                          "ns3::ndn::RandomAlertProducer::AlertSentCallback")
           .AddAttribute("Prefix", "Prefix to use for alerts",
                         StringValue("/alert"),
                         MakeNameAccessor(&RandomAlertProducer::m_prefix),
@@ -127,12 +130,13 @@ RandomAlertProducer::AlertSupplier()
   data->setFreshnessPeriod(time::milliseconds(m_freshness.GetMilliSeconds()));
   data->setContent(make_shared<::ndn::Buffer>(m_virtualPayloadSize));
 
+  uint32_t vehCount = 0;
   if (m_zor) {
-    auto [vehCount, rsuCount] = countInside(m_zor);
-    NS_LOG_LOGIC("Send alert=" << data->getName() << " vehCount="<< vehCount <<" rsuCount="<< rsuCount <<"");
-  } else {
-    NS_LOG_LOGIC("Send alert=" << data->getName());
+    auto [vehCountValue, rsuCountValue] = countInside(m_zor);
+    (void)rsuCountValue;
+    vehCount = static_cast<uint32_t>(vehCountValue);
   }
+  m_alertSent(this, data, vehCount);
   return data;
 }
 

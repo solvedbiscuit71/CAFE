@@ -27,6 +27,7 @@
 #include "ns3/node-container.h"
 #include "ns3/node.h"
 #include "ns3/object.h"
+#include "ns3/traced-callback.h"
 
 #include <boost/bimap.hpp>
 #include <boost/bimap/unordered_set_of.hpp>
@@ -187,6 +188,8 @@ public:
   
   AlertStore* GetAlertStore() { return &m_alertStore; };
   DeferredRegistry* GetDeferredRegistry() { return &m_registry; };
+  void EmitAlertIncoming(uint32_t nodeId, const ndn::Name& name) { m_alertIncoming(nodeId, name); }
+  void EmitAlertDuplicate(uint32_t nodeId, const ndn::Name& name) { m_alertDuplicate(nodeId, name); }
 
   static Graph* GetRoutingInfo();
   static NodePosition* GetPositionInfo();
@@ -200,6 +203,8 @@ private:
   bool m_isRsuAvailable;
   double m_txRadius;
   double m_txRate;
+  TracedCallback<uint32_t, const ndn::Name&> m_alertIncoming;
+  TracedCallback<uint32_t, const ndn::Name&> m_alertDuplicate;
 };
 
 void

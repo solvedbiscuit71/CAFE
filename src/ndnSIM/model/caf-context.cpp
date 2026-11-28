@@ -128,6 +128,12 @@ Context::GetTypeId(void)
   static TypeId tid = TypeId("caf::Context")
     .SetGroupName("Caf")
     .SetParent<Object>()
+    .AddTraceSource("AlertIncoming", "Emergency alert entering the CAF forwarder",
+                    MakeTraceSourceAccessor(&Context::m_alertIncoming),
+                    "ns3::caf::Context::AlertTraceCallback")
+    .AddTraceSource("AlertDuplicate", "Duplicate emergency alert dropped by the CAF forwarder",
+                    MakeTraceSourceAccessor(&Context::m_alertDuplicate),
+                    "ns3::caf::Context::AlertTraceCallback")
     .AddConstructor<Context>()
   ;
   return tid;

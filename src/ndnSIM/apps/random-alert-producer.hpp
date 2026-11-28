@@ -5,6 +5,7 @@
 #include "ns3/event-id.h"
 #include "ns3/ndnSIM/model/ndn-common.hpp"
 #include "ns3/random-variable-stream.h"
+#include "ns3/traced-callback.h"
 
 #include "ndn-app.hpp"
 #include "model/caf-zor.hpp"
@@ -29,6 +30,7 @@ private:
   Ptr<UniformRandomVariable> m_rand;
   uint32_t m_seq;
   std::shared_ptr<caf::ZoR> m_zor;
+  TracedCallback<Ptr<App>, shared_ptr<const Data>, uint32_t> m_alertSent;
 
   void 
   SendAlert();
