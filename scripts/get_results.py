@@ -1,6 +1,8 @@
 import re
+import argparse
 import os
 import math
+import sys
 import scipy
 from collections import defaultdict
 import statistics as stats
@@ -10,6 +12,13 @@ TRACE_NAME_RE = re.compile(
     r'^g-(?P<geocast>[01])-p-(?P<probability>[0-9.]+)'
     r'-d-(?P<degradation>[0-9.]+)-run-(?P<run>[0-9]+)\.csv$'
 )
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TRACE_DIR = os.path.join(ROOT, 'trace')
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    sys.exit(1)
 REQUIRED_DELAY_IN_MS = 10
 
 def compute_moe(data, *, confidence=0.95):
@@ -144,16 +153,25 @@ def combine_runs(run_metrics):
         combined[f'{metric}_moe'] = compute_moe(values)
     return combined
     
-def generate_results(filename):
+def generate_results(trace_dir, filename):
     groups = defaultdict(list)
-    for trace_filename in sorted(os.listdir('trace')):
+    for trace_filename in sorted(os.listdir(trace_dir)):
+        trace_path = os.path.join(trace_dir, trace_filename)
+        if not os.path.isfile(trace_path):
+            continue
+        if os.path.abspath(trace_path) == os.path.abspath(filename):
+            continue
         match = TRACE_NAME_RE.match(trace_filename)
         if not match:
-            print(f"Skipping {trace_filename}: expected g-<0|1>-p-<probability>-d-<degradation>-run-<run>.csv")
+            if trace_filename.lower().endswith('.csv'):
+                print(f"Skipping {trace_filename}: expected g-<0|1>-p-<probability>-d-<degradation>-run-<run>.csv")
             continue
 
         key = (match.group('geocast'), match.group('probability'), match.group('degradation'))
-        groups[key].append(analyze_alert_trace(os.path.join('trace', trace_filename)))
+        groups[key].append(analyze_alert_trace(trace_path))
+
+    if not groups:
+        fail(f"No alert trace CSV files found in {trace_dir}")
 
     report = []
     for (geocast, probability, degradation), run_metrics in groups.items():
@@ -176,5 +194,62 @@ def generate_results(filename):
         for entry in report:
             file.write(','.join(entry) + '\n')
 
+
+def select_trace_folder():
+    if not os.path.isdir(TRACE_DIR):
+        fail(f"Trace directory not found: {TRACE_DIR}")
+    candidates = []
+    for name in os.listdir(TRACE_DIR):
+        path = os.path.join(TRACE_DIR, name)
+        if not os.path.isdir(path):
+            continue
+        try:
+            entries = os.listdir(path)
+        except OSError as error:
+            fail(f"Cannot read trace folder {path}: {error}")
+        if any(
+            TRACE_NAME_RE.match(entry) and os.path.isfile(os.path.join(path, entry))
+            for entry in entries
+        ):
+            candidates.append(path)
+    candidates.sort(key=os.path.getmtime, reverse=True)
+    if not candidates:
+        fail(f"No trace folders with alert CSV files found in {TRACE_DIR}")
+    print("Available trace folders:")
+    for index, path in enumerate(candidates, 1):
+        print(f"({index}) {os.path.basename(path)}")
+    while True:
+        try:
+            choice = input("Select folder: ").strip()
+        except EOFError:
+            fail("No folder selected")
+        if choice.isdigit() and 1 <= int(choice) <= len(candidates):
+            return candidates[int(choice) - 1]
+        print(f"Invalid selection: enter a number from 1 to {len(candidates)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Aggregate g-*.csv alert traces and write results.csv into that folder."
+    )
+    parser.add_argument(
+        'folder', nargs='?',
+        help="Folder containing g-<0|1>-p-<probability>-d-<degradation>-run-<run>.csv "
+             "(omit to choose interactively from trace/ subfolders)",
+    )
+    args = parser.parse_args()
+
+    if args.folder is None:
+        trace_dir = select_trace_folder()
+    else:
+        trace_dir = os.path.abspath(os.path.expanduser(args.folder))
+        if not os.path.isdir(trace_dir):
+            fail(f"Not a directory: {trace_dir}")
+
+    output_path = os.path.join(trace_dir, 'results.csv')
+    generate_results(trace_dir, output_path)
+    print(f"Wrote {output_path}")
+
+
 if __name__ == "__main__":
-    generate_results('results.csv')
+    main()

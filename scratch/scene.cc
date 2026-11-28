@@ -41,6 +41,9 @@ h (double r, double w)
   return std::sqrt (4.0 * r * r - w * w);
 }
 
+static uint32_t gBatchProgressCurrent = 0;
+static uint32_t gBatchProgressTotal = 0;
+
 void ShowProgress(double start, double stop) {
   double now = Simulator::Now().GetSeconds();
   double progress = (now - start) / (stop - start);
@@ -49,7 +52,11 @@ void ShowProgress(double start, double stop) {
   if (progress > 1.0) progress = 1.0;
 
   int barWidth = 50;
-  std::cout << "\r[";
+  std::cout << "\r";
+  if (gBatchProgressTotal > 0) {
+    std::cout << "(" << gBatchProgressCurrent << "/" << gBatchProgressTotal << ") ";
+  }
+  std::cout << "[";
   int pos = barWidth * progress;
   for (int i = 0; i < barWidth; ++i) {
     if (i < pos) std::cout << "=";
@@ -97,6 +104,8 @@ main (int argc, char *argv[])
   double degradation = 0.0;
   bool enableHello = false;
   double threshold = 0.5;
+  uint32_t batchProgressCurrent = 0;
+  uint32_t batchProgressTotal = 0;
   std::string forwarding = "geocast";
   std::string alertTraceFile;
 
@@ -106,9 +115,13 @@ main (int argc, char *argv[])
   cmd.AddValue("degradation", "Fraction of RSUs to disable [0,1] (default: 0)", degradation);
   cmd.AddValue("enableHello", "Whether to enable hello messages or not (default: false)", enableHello);
   cmd.AddValue("threshold", "Probability threshold for alert producer (default: 0.5)", threshold);
+  cmd.AddValue("batchProgressCurrent", "Current batch simulation number", batchProgressCurrent);
+  cmd.AddValue("batchProgressTotal", "Total batch simulation count", batchProgressTotal);
   cmd.AddValue("alertTrace", "CSV alert trace output path (empty disables tracing)", alertTraceFile);
   cmd.AddValue("forwarding", "Alert forwarding mode (geocast|broadcast) (default: geocast)", forwarding);
   cmd.Parse (argc, argv);
+  gBatchProgressCurrent = batchProgressCurrent;
+  gBatchProgressTotal = batchProgressTotal;
 
   if (!(degradation >= 0.0 && degradation <= 1.0)) {
     std::cerr << "Invalid degradation: " << degradation << " (expected [0,1])" << std::endl;

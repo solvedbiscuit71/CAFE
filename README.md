@@ -106,3 +106,5 @@ python scripts/scene.py --probability=0.5,0.75,0.9 --degradation=0,0.2,0.5,1 --r
 
 Each simulation writes `log/g-{geocast}-p-{probability}-d-{degradation}-run-{run}.log`; `g-1` identifies geocast and `g-0` identifies broadcast. Select the forwarding mode for the entire sweep with `--forwarding=geocast` (default) or `--forwarding=broadcast`; both modes keep Hello enabled. Run the script once per mode to produce separate log sets. `scripts/get_results.py` accepts the new filenames and adds the geocast flag as the first CSV column.
 The runner creates `trace/` and `log/` if needed.
+
+Each `scripts/scene.py` invocation stores its alert CSVs in a `trace/<Mon DD HH:MM:SS AM|PM>/` folder. The simulator's SUMO mobility input remains at `trace/scene.tcl` and is overwritten by each export. Analyze a batch with `.venv/bin/python scripts/get_results.py "trace/<folder>"`; omitting the folder lists eligible batches and prompts for one. The report is written as `results.csv` inside the selected batch folder.

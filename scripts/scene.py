@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -20,6 +21,52 @@ from get_pvalue import p
 
 def fmt(value):
     return ('%.10f' % value).rstrip('0').rstrip('.') or '0'
+
+
+def case_key(case):
+    return (fmt(case['probability']), fmt(case['degradation']), case['geocast'])
+
+
+def trace_folder_name(now=None):
+    now = time.localtime() if now is None else now
+    return f"{time.strftime('%b', now)} {now.tm_mday} {time.strftime('%I:%M:%S %p', now)}"
+
+
+def create_trace_folder():
+    trace_root = os.path.join(ROOT, 'trace')
+    try:
+        os.makedirs(trace_root, exist_ok=True)
+    except OSError as error:
+        fail(f"Cannot create trace folder {trace_root}: {error}")
+    base = trace_folder_name()
+    candidate = os.path.join(trace_root, base)
+    try:
+        os.makedirs(candidate)
+    except OSError as error:
+        fail(f"Cannot create trace folder {candidate}: {error}")
+    return candidate
+
+
+def progress_bar(done, total, width=30):
+    filled = width * done // total
+    if filled >= width:
+        bar = '=' * width
+    else:
+        bar = '=' * filled + '>' + ' ' * (width - filled - 1)
+    return f"({done}/{total}) [{bar}] {done * 100 // total}%"
+
+
+def format_duration(seconds):
+    total = int(round(seconds))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    parts = []
+    if hours:
+        parts.append(f"{hours}hr")
+    if hours or minutes:
+        parts.append(f"{minutes}m")
+    parts.append(f"{secs}s")
+    return ' '.join(parts)
 
 
 def fail(message):
@@ -158,7 +205,17 @@ def main():
     args = parser.parse_args()
     cases = load_config(args.config)
 
-    os.makedirs(os.path.join(ROOT, 'trace'), exist_ok=True)
+    trace_dir = create_trace_folder()
+    print(f"Trace folder: {os.path.relpath(trace_dir, ROOT)}")
+
+    case_times = {case_key(case): 0.0 for case in cases}
+    batch_start = time.perf_counter()
+    total_runs = sum(
+        len(active_cases)
+        for _, runs in build_plan(cases)
+        for _, active_cases in runs
+    )
+    completed_runs = 0
 
     route_path = os.path.join(ROOT, 'sumo', 'scene', 'scene.rou.xml')
     with open(route_path, 'r') as route_file:
@@ -169,31 +226,73 @@ def main():
             write_route_file(probability)
             for run, active_cases in runs:
                 run_command([os.path.join(ROOT, 'tools', 'exportTrace'), 'scene', str(run)])
+                source_tcl = os.path.join(ROOT, 'trace', 'scene.tcl')
+                if not os.path.isfile(source_tcl):
+                    fail(f"exportTrace did not produce {source_tcl}")
                 for case in active_cases:
+                    completed_runs += 1
+                    print(progress_bar(completed_runs, total_runs), flush=True)
                     rng_run = RNG_RUN_BASE + run - 1
                     forwarding = 'geocast' if case['geocast'] else 'broadcast'
                     trace_name = (
                         f"g-{case['geocast']}-p-{fmt(probability)}-d-{fmt(case['degradation'])}-run-{run}.csv"
                     )
-                    trace_path = os.path.join('trace', trace_name)
+                    trace_fd, temporary_trace_path = tempfile.mkstemp(
+                        prefix='.alertTrace-', suffix='.csv',
+                        dir=os.path.join(ROOT, 'trace'),
+                    )
+                    os.close(trace_fd)
+                    trace_path = os.path.relpath(temporary_trace_path, ROOT)
+                    final_trace_path = os.path.join(trace_dir, trace_name)
                     simulation = (
                         f"scene --RngRun={rng_run} --startTime={START_TIME} "
                         f"--stopTime={STOP_TIME} --degradation={fmt(case['degradation'])} "
                         f"--forwarding={forwarding} --enableHello "
-                        f"--alertTrace={trace_path}"
+                        f"--batchProgressCurrent={completed_runs} "
+                        f"--batchProgressTotal={total_runs} --alertTrace={trace_path}"
                     )
                     print('-' * 50)
                     print("Execute:", simulation)
                     print('-' * 50)
                     start_time = time.perf_counter()
-                    run_command(['./waf', '--run=' + simulation])
-                    elapsed_time = time.perf_counter() - start_time
+                    try:
+                        run_command(['./waf', '--run=' + simulation])
+                        elapsed_time = time.perf_counter() - start_time
+                        os.replace(temporary_trace_path, final_trace_path)
+                    finally:
+                        if os.path.exists(temporary_trace_path):
+                            os.remove(temporary_trace_path)
+                    case_times[case_key(case)] += elapsed_time
                     print(f"Took: {elapsed_time:.4f} seconds")
     finally:
         temporary_path = route_path + '.tmp'
         with open(temporary_path, 'w') as route_file:
             route_file.write(original_routes)
         os.replace(temporary_path, route_path)
+
+    total_elapsed = time.perf_counter() - batch_start
+    print()
+    print(f"Total time: {format_duration(total_elapsed)}")
+    print("Time per configuration:")
+    headers = ('Probability', 'Degradation', 'Forwarding', 'Runs', 'Elapsed')
+    rows = []
+    for case in cases:
+        forwarding = 'geocast' if case['geocast'] else 'broadcast'
+        rows.append((
+            fmt(case['probability']),
+            fmt(case['degradation']),
+            forwarding,
+            str(case['runs']),
+            format_duration(case_times[case_key(case)]),
+        ))
+    widths = [max(len(header), *(len(row[index]) for row in rows))
+              for index, header in enumerate(headers)]
+    print(" | ".join(header.ljust(widths[index])
+                     for index, header in enumerate(headers)))
+    print("-+-".join('-' * width for width in widths))
+    for row in rows:
+        print(" | ".join(value.ljust(widths[index])
+                         for index, value in enumerate(row)))
 
 
 if __name__ == '__main__':
