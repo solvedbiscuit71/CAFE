@@ -208,6 +208,9 @@ NFD_PUBLIC_WITH_TESTS_ELSE_PRIVATE: // pipelines
   NFD_VIRTUAL_WITH_TESTS void
   OnOutgoingAlert(const Data& data, Face& egress, ns3::Ptr<ns3::Node> node, ns3::Ptr<ns3::caf::Context> ctx);
 
+  NFD_VIRTUAL_WITH_TESTS void
+  FloodAlert(const Data& data, ns3::Ptr<ns3::Node> node, ns3::Ptr<ns3::caf::Context> ctx);
+
   /** \brief outgoing Alert pipeline
    *  \param data the outgoing Alert, must be well-formed and created with make_shared
    *  \param egress face on which \p alert will be send

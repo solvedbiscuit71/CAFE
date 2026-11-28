@@ -178,6 +178,20 @@ Forwarder::OnOutgoingAlert(const Data& data, Face& egress, ns3::Ptr<ns3::Node> n
 }
 
 void
+Forwarder::FloodAlert(const Data& data, ns3::Ptr<ns3::Node> node, ns3::Ptr<ns3::caf::Context> ctx)
+{
+  data.removeTag<lp::DestinationNodesTag>();
+  NFD_LOG_DEBUG("alert=" << data.getName() << " decision=flood");
+
+  for (auto& face : m_faceTable) {
+    if (face.getScope() == ::ndn::nfd::FACE_SCOPE_LOCAL) {
+      continue;
+    }
+    this->OnOutgoingAlert(data, face, node, ctx);
+  }
+}
+
+void
 Forwarder::DeferredOutgoingAlert(shared_ptr<const Data> data, shared_ptr<Face> egress, ns3::Ptr<ns3::Node> node, ns3::Ptr<ns3::caf::Context> ctx)
 {
   // mark schedule tranmission as completed
@@ -219,8 +233,13 @@ Forwarder::AlertVehicleHandler(const Data& data, const FaceEndpoint& ingress,
       return false;
     }
 
+    // insert before egress selection because FloodAlert transmits synchronously
+    as->InsertOrUpdate({name, caf::NODE_TYPE_VEHICLE, nodePos});
+
     // otherwise it's the producer of the alert message, send immediately
-    if (ctx->IsRsuAvailable()) {
+    if (flooding) {
+      this->FloodAlert(data, node, ctx);
+    } else if (ctx->IsRsuAvailable()) {
       NFD_LOG_DEBUG("in=" << ingress << " alert=" << data.getName() << " decision=forward to Rsu");
 
       auto v2i = ctx->GetFaceIdFor(ctx->V2I_FACE);
@@ -238,9 +257,6 @@ Forwarder::AlertVehicleHandler(const Data& data, const FaceEndpoint& ingress,
       }
     }
 
-    // insert to alert store
-    as->InsertOrUpdate({name, caf::NODE_TYPE_VEHICLE, nodePos});
-
     return zor.contains(nodePos);
   }
   auto senderPos = convertToPoint(senderPosTag->getPos());
@@ -252,13 +268,9 @@ Forwarder::AlertVehicleHandler(const Data& data, const FaceEndpoint& ingress,
     // check whether pending transmission
     if (registry->IsRegistered(name)) {
 
-      // a broadcast relay is never cancelled by later copies of the same alert
-      if (flooding) {
-        NFD_LOG_DEBUG("in= " << ingress << " alert=" << data.getName() << " pending relay kept because forwarding=broadcast");
-        }
-      // if vehicle outside and sender is closer than the node in references to ZoR 
+      // if vehicle outside and sender is closer than the node in references to ZoR
       // then cancel
-      else if (!zor.contains(nodePos)) {
+      if (!zor.contains(nodePos)) {
         if (zor.contains(senderPos) || zor.distanceToBoundary(senderPos) < zor.distanceToBoundary(nodePos)) {
           NFD_LOG_DEBUG("in= " << ingress << " alert=" << data.getName() << " timer cancelled because sender closer to ZoR");
           registry->Cancel(name);
@@ -282,10 +294,14 @@ Forwarder::AlertVehicleHandler(const Data& data, const FaceEndpoint& ingress,
   } else {
     as->InsertOrUpdate({name, senderType, senderPos});
   }
+
+  if (flooding) {
+    this->FloodAlert(data, node, ctx);
+    return zor.contains(nodePos);
+  }
   
   // geocast check: prevent alert from moving away from the ZoR
-  // (skipped when flooding: relays are never suppressed by position)
-  if (!flooding && !zor.contains(nodePos)) {
+  if (!zor.contains(nodePos)) {
     if (zor.contains(senderPos) || zor.distanceToBoundary(senderPos) < zor.distanceToBoundary(nodePos)) {
       NFD_LOG_DEBUG("in=" << ingress << " alert=" << data.getName() << " decision=drop since sender is closer");
       return false;
@@ -302,11 +318,6 @@ Forwarder::AlertVehicleHandler(const Data& data, const FaceEndpoint& ingress,
   auto dist = nodePos.distanceFromPoint(senderPos);
   auto delay_in_ms = 2 * tMax_in_ms * std::clamp((1 - dist / ctx->GetTxRadius()), 0.0, 1.0); // 2 * ( .. ) because RTT
 
-  // a broadcast relay is immediate at every position
-  if (flooding) {
-    delay_in_ms = 0.0;
-  }
-  
   // if not from a RSU, check whether RSU is available?
   auto ingressCtx = ctx->GetContextFor(ingress.face.getId());
   nfd::face::Face *face = nullptr;
@@ -347,6 +358,7 @@ Forwarder::AlertRsuHandler(const Data& data, const FaceEndpoint& ingress,
   
   auto& name = data.getName();
   auto as = ctx->GetAlertStore();
+  const bool flooding = caf::GetForwardingMode() == caf::FORWARDING_BROADCAST;
 
   // is duplicate?
   if (as->IsDuplicate(name)) {
@@ -355,6 +367,11 @@ Forwarder::AlertRsuHandler(const Data& data, const FaceEndpoint& ingress,
   } else {
     // don't care about sender type and sender position
     as->InsertOrUpdate({name, caf::NODE_TYPE_NONE, {}});
+  }
+
+  if (flooding) {
+    this->FloodAlert(data, node, ctx);
+    return checkInside(node, zor);
   }
 
   auto dstNodesTag = data.getTag<lp::DestinationNodesTag>();

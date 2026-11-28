@@ -20,7 +20,11 @@ echo "-----------------------------------"
 cd "$scene_dir"
 
 # Run SUMO
-sumo -c "$1.sumocfg" --fcd-output="fcd-trace.xml"
+seed_args=()
+if [[ -n "$2" ]]; then
+	seed_args=(--seed "$2")
+fi
+sumo -c "$1.sumocfg" --fcd-output="fcd-trace.xml" "${seed_args[@]}"
 
 # Check if SUMO ran successfully
 if [ $? -ne 0 ]; then

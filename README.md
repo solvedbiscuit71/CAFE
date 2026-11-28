@@ -92,20 +92,17 @@ python generate_table4.py
 
 ## Simulate results
 
-To simulate and generate the logs and traces in the data folder, run the provided scenario script:
+To run the default continuous density/degradation sweep (36 combinations):
 
 ```bash
-mkdir trace # sumo will generate .tcl files into trace/ folder
-mkdir log   # simulation log will be placed inside log/ folder
 python scripts/scene.py
 ```
 
-### Note on Broadcast Flooding
-
-Geobroadcast is the default. Pass `--forwarding=broadcast` to the `scene` program to enable broadcast flooding, for example:
+The runner accepts comma-separated total per-second vehicle probabilities and RSU-disabled fractions. `--degradation` also accepts the historical misspelling `--degration`:
 
 ```bash
-./tools/sim 'scene --mode=low --forwarding=broadcast' log/broadcast-low.log
+python scripts/scene.py --probability=0.5,0.75,0.9 --degradation=0,0.2,0.5,1 --runs=3
 ```
 
-The `scripts/scene.py` runner includes low-, medium-, and high-density broadcast cases and writes `log/broadcast-{low,medium,high}.log`. No source edits or rebuild are needed to switch forwarding modes.
+Each simulation writes `log/g-{geocast}-p-{probability}-d-{degradation}-run-{run}.log`; `g-1` identifies geocast and `g-0` identifies broadcast. Select the forwarding mode for the entire sweep with `--forwarding=geocast` (default) or `--forwarding=broadcast`; both modes keep Hello enabled. Run the script once per mode to produce separate log sets. `scripts/get_results.py` accepts the new filenames and adds the geocast flag as the first CSV column.
+The runner creates `trace/` and `log/` if needed.

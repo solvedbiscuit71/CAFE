@@ -1,0 +1,38 @@
+{
+  "cases": [
+    {"probability": 0.5, "degradation": 0, "geocast": 1, "runs": 3},
+    {"probability": 0.5, "degradation": 0.25, "geocast": 1, "runs": 3},
+    {"probability": 0.5, "degradation": 0.5, "geocast": 1, "runs": 3},
+    {"probability": 0.5, "degradation": 0.75, "geocast": 1, "runs": 3},
+    {"probability": 0.5, "degradation": 1, "geocast": 1, "runs": 3},
+    {"probability": 0.5, "degradation": 1, "geocast": 0, "runs": 3},
+
+    {"probability": 0.6, "degradation": 0, "geocast": 1, "runs": 3},
+    {"probability": 0.6, "degradation": 0.25, "geocast": 1, "runs": 3},
+    {"probability": 0.6, "degradation": 0.5, "geocast": 1, "runs": 3},
+    {"probability": 0.6, "degradation": 0.75, "geocast": 1, "runs": 3},
+    {"probability": 0.6, "degradation": 1, "geocast": 1, "runs": 3},
+    {"probability": 0.6, "degradation": 1, "geocast": 0, "runs": 3},
+
+    {"probability": 0.7, "degradation": 0, "geocast": 1, "runs": 3},
+    {"probability": 0.7, "degradation": 0.25, "geocast": 1, "runs": 3},
+    {"probability": 0.7, "degradation": 0.5, "geocast": 1, "runs": 3},
+    {"probability": 0.7, "degradation": 0.75, "geocast": 1, "runs": 3},
+    {"probability": 0.7, "degradation": 1, "geocast": 1, "runs": 3},
+    {"probability": 0.7, "degradation": 1, "geocast": 0, "runs": 3},
+
+    {"probability": 0.8, "degradation": 0, "geocast": 1, "runs": 3},
+    {"probability": 0.8, "degradation": 0.25, "geocast": 1, "runs": 3},
+    {"probability": 0.8, "degradation": 0.5, "geocast": 1, "runs": 3},
+    {"probability": 0.8, "degradation": 0.75, "geocast": 1, "runs": 3},
+    {"probability": 0.8, "degradation": 1, "geocast": 1, "runs": 3}
+    {"probability": 0.8, "degradation": 1, "geocast": 0, "runs": 3}
+
+    {"probability": 0.9, "degradation": 0, "geocast": 1, "runs": 3},
+    {"probability": 0.9, "degradation": 0.25, "geocast": 1, "runs": 3},
+    {"probability": 0.9, "degradation": 0.5, "geocast": 1, "runs": 3},
+    {"probability": 0.9, "degradation": 0.75, "geocast": 1, "runs": 3},
+    {"probability": 0.9, "degradation": 1, "geocast": 1, "runs": 3}
+    {"probability": 0.9, "degradation": 1, "geocast": 0, "runs": 3}
+  ]
+}

@@ -3,7 +3,6 @@
 #include "ns3/node-container.h"
 #include "ns3/mobility-module.h"
 #include "ns3/ndnSIM-module.h"
-#include "ns3/netanim-module.h"
 #include "ns3/nstime.h"
 #include "ns3/object.h"
 #include "ns3/point-to-point-helper.h"
@@ -20,9 +19,11 @@
 #include "apps/random-alert-producer.hpp"
 
 #include <boost/date_time/dst_rules.hpp>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <numeric>
 #include <vector>
 #include <string>
 #include <sstream>
@@ -92,21 +93,24 @@ main (int argc, char *argv[])
   // ------------------------------------------------------------
   double startTime = 60.0;
   double stopTime = 120.0;
-  std::string mode = "low";
+  double degradation = 0.0;
   bool enableHello = false;
-  bool disableRsu = false;
   double threshold = 0.5;
   std::string forwarding = "geocast";
 
   CommandLine cmd;
   cmd.AddValue("startTime", "Start time (default: 60s)", startTime);
   cmd.AddValue("stopTime", "Stop time (default: 90s)", stopTime);
-  cmd.AddValue("mode", "Vehicle Density Mode (low|medium|high) (default: low)", mode);
+  cmd.AddValue("degradation", "Fraction of RSUs to disable [0,1] (default: 0)", degradation);
   cmd.AddValue("enableHello", "Whether to enable hello messages or not (default: false)", enableHello);
-  cmd.AddValue("disableRsu", "Whether to disable RSU or not (default: false)", disableRsu);
   cmd.AddValue("threshold", "Probability threshold for alert producer (default: 0.5)", threshold);
   cmd.AddValue("forwarding", "Alert forwarding mode (geocast|broadcast) (default: geocast)", forwarding);
   cmd.Parse (argc, argv);
+
+  if (!(degradation >= 0.0 && degradation <= 1.0)) {
+    std::cerr << "Invalid degradation: " << degradation << " (expected [0,1])" << std::endl;
+    return 1;
+  }
 
   if (forwarding == "geocast") {
     caf::SetForwardingMode(caf::FORWARDING_GEOBROADCAST);
@@ -120,17 +124,15 @@ main (int argc, char *argv[])
   std::cout << "CLI arguments:" << '\n' 
             << "| startTime="<<startTime << '\n'
             << "| stopTime="<<stopTime << '\n'
-            << "| mode="<<mode << '\n'
+            << "| degradation="<<degradation << '\n'
             << "| enableHello="<<enableHello << '\n'
-            << "| disableRsu="<<disableRsu << '\n'
             << "| threshold="<<threshold << '\n'
             << "| forwarding="<<forwarding << std::endl;
 
   // ------------------------------------------------------------
-  // Build animation filename
+  // Input trace
   // ------------------------------------------------------------
-  std::string traceFile = "trace/scene-" + mode + ".tcl";
-  std::string animFile = "netanim/scene-" + mode + ".xml";
+  std::string traceFile = "trace/scene.tcl";
 
   // ------------------------------------------------------------
   // Generate RSU positions
@@ -195,9 +197,26 @@ main (int argc, char *argv[])
     ctx->SetNodeStatus(caf::NODE_STATUS_ACTIVE);
   });
 
-  // RSU#0 i.e. center RSU is under maintainence
-  if (disableRsu) {
-    rsuNodes.Get(0)->GetObject<caf::Context>()->SetNodeStatus(caf::NODE_STATUS_INACTIVE);
+  std::vector<bool> rsuActive(numRsu, true);
+  uint32_t numDisabled = static_cast<uint32_t>(
+      std::floor(degradation * static_cast<double>(numRsu)));
+  if (numDisabled > numRsu) numDisabled = numRsu;
+
+  std::vector<uint32_t> order(numRsu);
+  std::iota(order.begin(), order.end(), 0);
+  auto rsuRand = CreateObject<UniformRandomVariable>();
+  for (uint32_t i = numRsu; i > 1; --i) {
+    uint32_t j = rsuRand->GetInteger(0, i - 1);
+    std::swap(order[i - 1], order[j]);
+  }
+  for (uint32_t i = 0; i < numDisabled; ++i) {
+    uint32_t id = order[i];
+    rsuActive[id] = false;
+    rsuNodes.Get(id)->GetObject<caf::Context>()
+        ->SetNodeStatus(caf::NODE_STATUS_INACTIVE);
+    std::cout << "Disable rsu(" << id << ") at {"
+              << rsuPositions[id].x << "," << rsuPositions[id].y << "}"
+              << std::endl;
   }
 
   // ------------------------------------------------------------
@@ -209,12 +228,13 @@ main (int argc, char *argv[])
   for (int i=0; i<4; i++) {
     int k=1 + i * maxLayer;
     
-    // RSU#0 i.e. center RSU is under maintainence
-    if (!disableRsu) {
+    if (rsuActive[0] && rsuActive[k]) {
       p2p.Install(rsuNodes.Get(0), rsuNodes.Get(k));
     }
     for (int j=0; j<maxLayer-1; j++) {
-      p2p.Install(rsuNodes.Get(k+j), rsuNodes.Get(k+j+1));
+      if (rsuActive[k + j] && rsuActive[k + j + 1]) {
+        p2p.Install(rsuNodes.Get(k+j), rsuNodes.Get(k+j+1));
+      }
     }
   }
 
@@ -267,7 +287,7 @@ main (int argc, char *argv[])
     if (inTime <= startTime || inTime >= stopTime) continue;
 
     // +numRsu because nodeId in vehicleLifetime starts from 0
-    Ptr<Node> node = vehicleNodes.Get(nodeId + numRsu);
+    Ptr<Node> node = vehicleNodes.Get(nodeId);
     if (node == nullptr)
       continue;
     
@@ -280,19 +300,6 @@ main (int argc, char *argv[])
   }
 
   // ------------------------------------------------------------
-  // NetAnim
-  // ------------------------------------------------------------
-  // AnimationInterface anim (animFile);
-  // if (enableHello) {
-  //   setNodesColor(anim, rsuNodes, 0, 255, 0); // default: green (active)
-  // } else {
-  //   setNodesColor(anim, rsuNodes, 255, 0, 0); // red (inactive)
-  // }
-  // if (disableRsu) {
-  //   setNodesColor(anim, rsuNodes.Get(0), 255, 0, 0); // red (inactive)
-  // }
-  // setNodesColor(anim, vehicleNodes, 0, 0, 255); // default: blue
-
   Simulator::Stop (Seconds (stopTime));
   std::cout << "Simulator duration set to " << stopTime << " seconds" << std::endl;
   Simulator::Schedule(Seconds(startTime), &ShowProgress, startTime, stopTime);

@@ -6,6 +6,7 @@ from collections import defaultdict
 import statistics as stats
 
 # an alert is considered satisfiable if delay is less than 10ms
+LOG_NAME_RE = re.compile(r'^g-(?P<geocast>[01])-p-(?P<probability>[0-9.]+)-d-(?P<degradation>[0-9.]+)-run-(?P<run>[0-9]+)\.log$')
 REQUIRED_DELAY_IN_MS = 10
 
 def compute_moe(data, *, confidence=0.95):
@@ -24,7 +25,7 @@ def compute_moe(data, *, confidence=0.95):
     margin_of_error = t_crit * sem
     return margin_of_error
 
-def analyze_ns3_logs(log_file_path, *, verbose=False):
+def analyze_ns3_logs(log_file_path, geocast, probability, degradation, run, *, verbose=False):
     # alert_data[name] = {'start_time': float, 'veh_count': int, 'receivers': set(), 'delays': []}
     alert_data = {}
 
@@ -134,37 +135,30 @@ def analyze_ns3_logs(log_file_path, *, verbose=False):
         print(f"Delay (Mean ± CI):         {delay_mean:.4f} ms ± {delay_moe:.4f} ms")
         print("="*30)
 
-    scenario, mode = log_file_path.split('/')[1].split('-')
-    mode = mode.split('.')[0]
     values = f"{pdr_mean:.2f} ± {pdr_moe:.2f},{psr_mean:.2f} ± {psr_moe:.2f},{delay_mean:.3f} ± {delay_moe:.3f},{duplicate_rate:.2f},{failure_rate:.2f}"
-    return [scenario, mode, values]
+    return [geocast, probability, degradation, run, values]
     
-def order(entry):
-    mode_order = {
-        "low": 1,
-        "medium": 2,
-        "high": 3
-    }
-
-    scenario_order = {
-        "broadcast": 1,
-        "v2v": 2,
-        "hybrid": 3,
-        "v2i": 4
-    }
-    return (scenario_order[entry[0]], mode_order[entry[1]])
-
 def generate_results(filename):
     with open(filename, 'w') as file:
-        file.write('Network Scenario,Vehicle Density,PDR (%),PSR (%),Delay (ms),Duplicate Rate (%),Failure Rate (%)\n')
+        file.write('Geocast,Probability,Degradation,Run,PDR (%),PSR (%),Delay (ms),Duplicate Rate (%),Failure Rate (%)\n')
 
         report = []
-        for filename in os.listdir('log'):
-            report.append(analyze_ns3_logs('log/' + filename))
+        for log_filename in sorted(os.listdir('log')):
+            match = LOG_NAME_RE.match(log_filename)
+            if not match:
+                print(f"Skipping {log_filename}: expected g-<0|1>-p-<probability>-d-<degradation>-run-<run>.log")
+                continue
+            report.append(analyze_ns3_logs(
+                os.path.join('log', log_filename),
+                match.group('geocast'),
+                match.group('probability'),
+                match.group('degradation'),
+                match.group('run'),
+            ))
 
-        report = sorted(report, key=order)
+        report = sorted(report, key=lambda entry: (int(entry[0]), float(entry[1]), float(entry[2]), int(entry[3])))
         for entry in report:
-            file.write(','.join(entry)+'\n')
+            file.write(','.join(entry[:4]) + ',' + entry[4] + '\n')
 
 if __name__ == "__main__":
     generate_results('results.csv')
