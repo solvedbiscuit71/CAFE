@@ -25,7 +25,7 @@ def compute_moe(data, *, confidence=0.95):
     margin_of_error = t_crit * sem
     return margin_of_error
 
-def analyze_ns3_logs(log_file_path, geocast, probability, degradation, run, *, verbose=False):
+def analyze_ns3_logs(log_file_path, *, verbose=False):
     # alert_data[name] = {'start_time': float, 'veh_count': int, 'receivers': set(), 'delays': []}
     alert_data = {}
 
@@ -80,85 +80,115 @@ def analyze_ns3_logs(log_file_path, geocast, probability, degradation, run, *, v
                 duplicate_drops += 1
 
     total_packets = len(alert_data)
+    valid_alerts = 0
+    excluded_alerts = 0
     failed_packets = 0
-    results = []
 
     if verbose:
         print(f"{'Alert Name':<40} | {'PDR (%)':<10} | {'PSR (%)':<10} | {'Avg Delay (ms)':<15}")
         print("-" * 75)
 
-    global_pdr = []
-    global_psr = []
-    global_delay = []
+    pdr_values = []
+    psr_values = []
+    delay_values = []
 
     for name, data in alert_data.items():
-        # PDR Calculation
-        pdr = min((len(data['receivers']) / data['veh_count']) * 100 if data['veh_count'] > 0 else 0, 100)
+        if data['veh_count'] <= 0:
+            excluded_alerts += 1
+            continue
 
-        # PSR Calculation
-        psr = min((len(data['satisified_receivers']) / data['veh_count']) * 100 if data['veh_count'] > 0 else 0, 100)
-        
-        # Failure Rate tracking
+        valid_alerts += 1
+
+        # PDR / PSR: zero-receiver alerts stay in the sample as 0%.
+        pdr = min((len(data['receivers']) / data['veh_count']) * 100, 100)
+        psr = min((len(data['satisified_receivers']) / data['veh_count']) * 100, 100)
+        pdr_values.append(pdr)
+        psr_values.append(psr)
+
         if len(data['receivers']) == 0:
             failed_packets += 1
+
+        # Delay is defined only when at least one receiver got the alert.
+        if data['delays']:
+            avg_delay = sum(data['delays']) / len(data['delays']) * 1000
+            delay_values.append(avg_delay)
         else:
-            global_pdr.append(pdr)
-            global_psr.append(psr)
-            
-        # Delay Calculation (in milliseconds)
-        avg_delay = (sum(data['delays']) / len(data['delays']) * 1000) if data['delays'] else 0
-        global_delay.append(avg_delay)
+            avg_delay = math.nan
 
         if verbose:
             print(f"{name[:40]:<40} | {pdr:<10.2f} | {psr:<10.2f} | {avg_delay:<15.4f}")
 
-    # Aggregated Metrics
-    failure_rate = (failed_packets / total_packets) * 100 if total_packets > 0 else 0
-    duplicate_rate = (duplicate_drops / incoming_alerts) * 100 if incoming_alerts > 0 else 0
+    failure_rate = (failed_packets / valid_alerts) * 100 if valid_alerts > 0 else math.nan
+    duplicate_rate = (duplicate_drops / incoming_alerts) * 100 if incoming_alerts > 0 else math.nan
 
-    pdr_mean = stats.mean(global_pdr) if global_pdr else math.nan
-    pdr_moe = compute_moe(global_pdr)
-    psr_mean = stats.mean(global_psr) if global_psr else math.nan
-    psr_moe = compute_moe(global_psr)
-    delay_mean = stats.mean(global_delay) if global_delay else math.nan
-    delay_moe = compute_moe(global_delay)
+    pdr_mean = stats.mean(pdr_values) if pdr_values else math.nan
+    psr_mean = stats.mean(psr_values) if psr_values else math.nan
+    delay_mean = stats.mean(delay_values) if delay_values else math.nan
 
     if verbose:
         print("\n" + "="*30)
         print(f"SUMMARY METRICS")
         print("="*30)
         print(f"Total Unique Packets Sent: {total_packets}")
+        print(f"Excluded Alerts (vehCount=0): {excluded_alerts}")
+        print(f"Valid Alerts:              {valid_alerts}")
         print(f"Global Failure Rate:       {failure_rate:.2f}%")
         print(f"Global Duplicate Rate:     {duplicate_rate:.2f}%")
-        print(f"PDR:                       {pdr_mean:.2f}% ± {pdr_moe:.2f}%")
-        print(f"PSR:                       {psr_mean:.2f}% ± {psr_moe:.2f}%")
-        print(f"Delay (Mean ± CI):         {delay_mean:.4f} ms ± {delay_moe:.4f} ms")
+        print(f"PDR:                       {pdr_mean:.2f}% ± {compute_moe(pdr_values):.2f}%")
+        print(f"PSR:                       {psr_mean:.2f}% ± {compute_moe(psr_values):.2f}%")
+        print(f"Delay (Mean ± CI):         {delay_mean:.4f} ms ± {compute_moe(delay_values):.4f} ms")
         print("="*30)
 
-    values = f"{pdr_mean:.2f} ± {pdr_moe:.2f},{psr_mean:.2f} ± {psr_moe:.2f},{delay_mean:.3f} ± {delay_moe:.3f},{duplicate_rate:.2f},{failure_rate:.2f}"
-    return [geocast, probability, degradation, run, values]
+    return {
+        'pdr': pdr_mean,
+        'psr': psr_mean,
+        'delay': delay_mean,
+        'duplicate_rate': duplicate_rate,
+        'failure_rate': failure_rate,
+    }
+
+def combine_runs(run_metrics):
+    # Each log is one independent replication. Average run-level statistics and
+    # use the between-run sample variance for the CI. Do not pool alert samples
+    # across runs: alerts in one run share a simulation realization and are correlated.
+    combined = {'runs': len(run_metrics)}
+    for metric in ('pdr', 'psr', 'delay', 'duplicate_rate', 'failure_rate'):
+        values = [m[metric] for m in run_metrics if math.isfinite(m[metric])]
+        combined[metric] = stats.mean(values) if values else math.nan
+        combined[f'{metric}_moe'] = compute_moe(values)
+    return combined
     
 def generate_results(filename):
+    groups = defaultdict(list)
+    for log_filename in sorted(os.listdir('log')):
+        match = LOG_NAME_RE.match(log_filename)
+        if not match:
+            print(f"Skipping {log_filename}: expected g-<0|1>-p-<probability>-d-<degradation>-run-<run>.log")
+            continue
+
+        key = (match.group('geocast'), match.group('probability'), match.group('degradation'))
+        groups[key].append(analyze_ns3_logs(os.path.join('log', log_filename)))
+
+    report = []
+    for (geocast, probability, degradation), run_metrics in groups.items():
+        combined = combine_runs(run_metrics)
+        values = (
+            f"{combined['pdr']:.2f} ± {combined['pdr_moe']:.2f},"
+            f"{combined['psr']:.2f} ± {combined['psr_moe']:.2f},"
+            f"{combined['delay']:.3f} ± {combined['delay_moe']:.3f},"
+            f"{combined['duplicate_rate']:.2f},"
+            f"{combined['failure_rate']:.2f}"
+        )
+        forwarding = 'geocast' if geocast == '1' else 'broadcast'
+        degradation_percent = f"{float(degradation) * 100:g}"
+        report.append([probability, degradation_percent, forwarding, str(combined['runs']), values])
+
+    report.sort(key=lambda entry: (float(entry[0]), -float(entry[1]), entry[2] != 'broadcast'))
+
     with open(filename, 'w') as file:
-        file.write('Geocast,Probability,Degradation,Run,PDR (%),PSR (%),Delay (ms),Duplicate Rate (%),Failure Rate (%)\n')
-
-        report = []
-        for log_filename in sorted(os.listdir('log')):
-            match = LOG_NAME_RE.match(log_filename)
-            if not match:
-                print(f"Skipping {log_filename}: expected g-<0|1>-p-<probability>-d-<degradation>-run-<run>.log")
-                continue
-            report.append(analyze_ns3_logs(
-                os.path.join('log', log_filename),
-                match.group('geocast'),
-                match.group('probability'),
-                match.group('degradation'),
-                match.group('run'),
-            ))
-
-        report = sorted(report, key=lambda entry: (int(entry[0]), float(entry[1]), float(entry[2]), int(entry[3])))
+        file.write('Probability,Degradation (%),Forwarding,Runs,PDR (%),PSR (%),Delay (ms),Duplicate Rate (%),Failure Rate (%)\n')
         for entry in report:
-            file.write(','.join(entry[:4]) + ',' + entry[4] + '\n')
+            file.write(','.join(entry) + '\n')
 
 if __name__ == "__main__":
     generate_results('results.csv')
