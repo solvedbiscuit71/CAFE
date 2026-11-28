@@ -1,10 +1,10 @@
 import argparse
 
 def p(x):
-  return 1 - (1-x) ** (1/12)
+  return 1 - (1-x) ** (1/24)
 
 def prob(x):
-  return 1 - (1-x) ** 12
+  return 1 - (1-x) ** 24
 
 parser = argparse.ArgumentParser()
 parser.add_argument('-i', action='store_true', default=False)

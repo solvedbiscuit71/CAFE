@@ -21,24 +21,27 @@ for mode in modes:
     print()
 
 # execute simulation
-CMD = './tools/sim "scene --RngRun=47 --startTime=60 --stopTime=120 --mode={mode}{enableHello}{disableRsu}" "log/{outFile}"'
+CMD = './tools/sim "scene --RngRun=47 --startTime=60 --stopTime=120 --mode={mode} --forwarding={forwarding}{enableHello}{disableRsu}" "log/{outFile}"'
 
-def prepare(mode, enableHello, disableRsu, outFile):
+def prepare(mode, enableHello, disableRsu, outFile, forwarding):
     enableHello = " --enableHello" if enableHello else ''
     disableRsu = " --disableRsu" if disableRsu else ''
 
-    return CMD.format(mode=mode, enableHello=enableHello, disableRsu=disableRsu, outFile=outFile)
+    return CMD.format(mode=mode, forwarding=forwarding, enableHello=enableHello, disableRsu=disableRsu, outFile=outFile)
 
 cases = [
-    ['low', False, False, 'v2v-low.log'],
-    ['medium', False, False, 'v2v-medium.log'],
-    ['high', False, False, 'v2v-high.log'],
-    ['low', True, False, 'v2i-low.log'],
-    ['medium', True, False, 'v2i-medium.log'],
-    ['high', True, False, 'v2i-high.log'],
-    ['low', True, True, 'hybrid-low.log'],
-    ['medium', True, True, 'hybrid-medium.log'],
-    ['high', True, True, 'hybrid-high.log'],
+    ['low', False, False, 'broadcast-low.log', 'broadcast'],
+    ['medium', False, False, 'broadcast-medium.log', 'broadcast'],
+    ['high', False, False, 'broadcast-high.log', 'broadcast'],
+    ['low', False, False, 'v2v-low.log', 'geocast'],
+    ['medium', False, False, 'v2v-medium.log', 'geocast'],
+    ['high', False, False, 'v2v-high.log', 'geocast'],
+    ['low', True, False, 'v2i-low.log', 'geocast'],
+    ['medium', True, False, 'v2i-medium.log', 'geocast'],
+    ['high', True, False, 'v2i-high.log', 'geocast'],
+    ['low', True, True, 'hybrid-low.log', 'geocast'],
+    ['medium', True, True, 'hybrid-medium.log', 'geocast'],
+    ['high', True, True, 'hybrid-high.log', 'geocast'],
 ]
 
 for case in cases:

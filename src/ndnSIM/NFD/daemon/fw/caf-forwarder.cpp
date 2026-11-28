@@ -196,6 +196,7 @@ Forwarder::AlertVehicleHandler(const Data& data, const FaceEndpoint& ingress,
   // extract name and alert store
   const Name& name = data.getName();
   auto as = ctx->GetAlertStore();
+  const bool flooding = caf::GetForwardingMode() == caf::FORWARDING_BROADCAST;
 
   // extract node position
   auto mobility = node->GetObject<MobilityModel>();
@@ -251,16 +252,19 @@ Forwarder::AlertVehicleHandler(const Data& data, const FaceEndpoint& ingress,
     // check whether pending transmission
     if (registry->IsRegistered(name)) {
 
+      // a broadcast relay is never cancelled by later copies of the same alert
+      if (flooding) {
+        NFD_LOG_DEBUG("in= " << ingress << " alert=" << data.getName() << " pending relay kept because forwarding=broadcast");
+        }
       // if vehicle outside and sender is closer than the node in references to ZoR 
       // then cancel
-      if (!zor.contains(nodePos)) {
+      else if (!zor.contains(nodePos)) {
         if (zor.contains(senderPos) || zor.distanceToBoundary(senderPos) < zor.distanceToBoundary(nodePos)) {
           NFD_LOG_DEBUG("in= " << ingress << " alert=" << data.getName() << " timer cancelled because sender closer to ZoR");
           registry->Cancel(name);
         }
       } 
 
-	  // COMMENT THE FOLLOWING ELSE CLAUSE TO DISABLE GEOFORWORDING
       // if vehicle inside and node is closer than the sender in references to original sender
       // then cancel
       else {
@@ -280,7 +284,8 @@ Forwarder::AlertVehicleHandler(const Data& data, const FaceEndpoint& ingress,
   }
   
   // geocast check: prevent alert from moving away from the ZoR
-  if (!zor.contains(nodePos)) {
+  // (skipped when flooding: relays are never suppressed by position)
+  if (!flooding && !zor.contains(nodePos)) {
     if (zor.contains(senderPos) || zor.distanceToBoundary(senderPos) < zor.distanceToBoundary(nodePos)) {
       NFD_LOG_DEBUG("in=" << ingress << " alert=" << data.getName() << " decision=drop since sender is closer");
       return false;
@@ -297,10 +302,10 @@ Forwarder::AlertVehicleHandler(const Data& data, const FaceEndpoint& ingress,
   auto dist = nodePos.distanceFromPoint(senderPos);
   auto delay_in_ms = 2 * tMax_in_ms * std::clamp((1 - dist / ctx->GetTxRadius()), 0.0, 1.0); // 2 * ( .. ) because RTT
 
-  // UNCOMMENT THE FOLLOWING LINES TO DISABLE GEOFORWORDING
-  // if (zor.contains(nodePos)) {
-  //  delay_in_ms = 0.0;
-  // }
+  // a broadcast relay is immediate at every position
+  if (flooding) {
+    delay_in_ms = 0.0;
+  }
   
   // if not from a RSU, check whether RSU is available?
   auto ingressCtx = ctx->GetContextFor(ingress.face.getId());

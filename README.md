@@ -102,7 +102,10 @@ python scripts/scene.py
 
 ### Note on Broadcast Flooding
 
-By default, the simulation includes geobroadcast logic. To replicate the **broadcast flooding** baseline, you must manually disable the geobroadcast logic:
-1. Open `src/ndnSIM/NFD/daemon/fw/caf-forwarder.cpp`.
-2. Comment out the relevant geobroadcast logic sections.
-3. Re-run `./waf` and the simulation script.
+Geobroadcast is the default. Pass `--forwarding=broadcast` to the `scene` program to enable broadcast flooding, for example:
+
+```bash
+./tools/sim 'scene --mode=low --forwarding=broadcast' log/broadcast-low.log
+```
+
+The `scripts/scene.py` runner includes low-, medium-, and high-density broadcast cases and writes `log/broadcast-{low,medium,high}.log`. No source edits or rebuild are needed to switch forwarding modes.

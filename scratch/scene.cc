@@ -96,6 +96,7 @@ main (int argc, char *argv[])
   bool enableHello = false;
   bool disableRsu = false;
   double threshold = 0.5;
+  std::string forwarding = "geocast";
 
   CommandLine cmd;
   cmd.AddValue("startTime", "Start time (default: 60s)", startTime);
@@ -104,7 +105,17 @@ main (int argc, char *argv[])
   cmd.AddValue("enableHello", "Whether to enable hello messages or not (default: false)", enableHello);
   cmd.AddValue("disableRsu", "Whether to disable RSU or not (default: false)", disableRsu);
   cmd.AddValue("threshold", "Probability threshold for alert producer (default: 0.5)", threshold);
+  cmd.AddValue("forwarding", "Alert forwarding mode (geocast|broadcast) (default: geocast)", forwarding);
   cmd.Parse (argc, argv);
+
+  if (forwarding == "geocast") {
+    caf::SetForwardingMode(caf::FORWARDING_GEOBROADCAST);
+  } else if (forwarding == "broadcast") {
+    caf::SetForwardingMode(caf::FORWARDING_BROADCAST);
+  } else {
+    std::cerr << "Unknown forwarding mode: " << forwarding << " (expected geocast|broadcast)" << std::endl;
+    return 1;
+  }
 
   std::cout << "CLI arguments:" << '\n' 
             << "| startTime="<<startTime << '\n'
@@ -112,7 +123,8 @@ main (int argc, char *argv[])
             << "| mode="<<mode << '\n'
             << "| enableHello="<<enableHello << '\n'
             << "| disableRsu="<<disableRsu << '\n'
-            << "| threshold="<<threshold << std::endl;
+            << "| threshold="<<threshold << '\n'
+            << "| forwarding="<<forwarding << std::endl;
 
   // ------------------------------------------------------------
   // Build animation filename

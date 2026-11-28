@@ -10,14 +10,15 @@ REQUIRED_DELAY_IN_MS = 10
 
 def compute_moe(data, *, confidence=0.95):
     n = len(data)
-    mean = stats.mean(data)
+    if n < 2:
+        return math.nan
+
     stdev = stats.stdev(data)  # sample standard deviation (uses n-1)
 
     # Standard error of the mean
     sem = stdev / math.sqrt(n)
 
-    # t critical value for 95% confidence, df = n-1
-    confidence = 0.95
+    # t critical value for the requested confidence, df = n-1
     t_crit = scipy.stats.t.ppf((1 + confidence) / 2, df=n-1)
 
     margin_of_error = t_crit * sem
@@ -114,11 +115,11 @@ def analyze_ns3_logs(log_file_path, *, verbose=False):
     failure_rate = (failed_packets / total_packets) * 100 if total_packets > 0 else 0
     duplicate_rate = (duplicate_drops / incoming_alerts) * 100 if incoming_alerts > 0 else 0
 
-    pdr_mean = stats.mean(global_pdr)
+    pdr_mean = stats.mean(global_pdr) if global_pdr else math.nan
     pdr_moe = compute_moe(global_pdr)
-    psr_mean = stats.mean(global_psr)
+    psr_mean = stats.mean(global_psr) if global_psr else math.nan
     psr_moe = compute_moe(global_psr)
-    delay_mean = stats.mean(global_delay)
+    delay_mean = stats.mean(global_delay) if global_delay else math.nan
     delay_moe = compute_moe(global_delay)
 
     if verbose:

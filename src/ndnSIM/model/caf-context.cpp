@@ -106,6 +106,22 @@ DeferredRegistry::Complete(const ndn::Name& name)
   }
 }
 
+namespace {
+ForwardingMode g_forwardingMode = FORWARDING_GEOBROADCAST;
+}
+
+void
+SetForwardingMode(ForwardingMode mode)
+{
+  g_forwardingMode = mode;
+}
+
+ForwardingMode
+GetForwardingMode()
+{
+  return g_forwardingMode;
+}
+
 TypeId 
 Context::GetTypeId(void)
 {

@@ -56,6 +56,18 @@ enum TransportFilter : uint8_t {
   ALLOW_DIFFERENT = 2,
 };
 
+enum ForwardingMode : uint8_t {
+  FORWARDING_GEOBROADCAST = 0,
+  FORWARDING_BROADCAST = 1,
+};
+
+/**
+ * @brief Process-wide alert forwarding mode.
+ * Default is FORWARDING_GEOBROADCAST.
+ */
+void SetForwardingMode(ForwardingMode mode);
+ForwardingMode GetForwardingMode();
+
 static const double defaultTxRadius = 50.0;
 static const double defaultTxRate = 3 * 1e6;
 
