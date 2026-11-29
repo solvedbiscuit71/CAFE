@@ -307,6 +307,17 @@ StackHelper::WifiNetDeviceCallback(Ptr<Node> node, Ptr<L3Protocol> ndn,
     return face;
   };
 
+  const auto forwardingMode = caf::GetForwardingMode();
+  if (forwardingMode == caf::FORWARDING_PUSH_VNDN) {
+    if (ctx->GetNodeStatus() != caf::NODE_STATUS_ACTIVE ||
+        (nodeType != caf::NODE_TYPE_VEHICLE && nodeType != caf::NODE_TYPE_RSU)) {
+      return DefaultNetDeviceCallback(node, ndn, netDevice);
+    }
+    auto face = createFace(caf::MulticastGroup::MULTICAST_V2X, caf::ALLOW_ALL);
+    ctx->SetFaceIdContext(face->getId(), caf::Context::V2X_FACE);
+    return face;
+  }
+
   if (nodeType == caf::NODE_TYPE_VEHICLE) {
     // create V2V face only if node type is vehicle
     auto face = createFace(caf::MulticastGroup::MULTICAST_V2V, caf::ALLOW_SAME);

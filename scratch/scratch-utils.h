@@ -7,13 +7,14 @@
 #include "ns3/string.h"
 #include "ns3/wifi-module.h"
 #include "ns3/config.h"
+#include "ns3/fatal-error.h"
 #include "model/caf-context.hpp"
 #include "ns3/netanim-module.h"
 
 namespace ns3 {
 
 inline void
-SetupWifiNetDevice (const NodeContainer &nodes)
+SetupWifiNetDevice (const NodeContainer &nodes, bool benchmarkStreams = false)
 {
   // 1. Setup Wireless Channel and Physical Layer
   YansWifiPhyHelper wifiPhy;
@@ -35,7 +36,12 @@ SetupWifiNetDevice (const NodeContainer &nodes)
     auto node = *it;
     Ptr<caf::Context> ctx = node->GetObject<caf::Context>();
     if (ctx && ctx->GetNodeStatus() == caf::NODE_STATUS_ACTIVE) {
-      wifi.Install (wifiPhy, wifiMac, node);
+      NetDeviceContainer devices = wifi.Install (wifiPhy, wifiMac, node);
+      if (benchmarkStreams) {
+        NS_ABORT_MSG_IF(node->GetId() >= 100000, "Benchmark node ID exceeds reserved RNG stream range");
+        int64_t assigned = wifi.AssignStreams(devices, 10000000 + 1024 * node->GetId());
+        NS_ABORT_MSG_IF(assigned > 1024, "Wi-Fi device consumed more than 1024 benchmark RNG streams");
+      }
     }
   }
 }
@@ -53,7 +59,7 @@ inline void
 ParseMobilityTrace (const std::string &traceFile, uint32_t &numNodes, NodeLifetime &nodeLifetime,
                     double &duration)
 {
-  double time;
+  double time = 0.0;
   uint32_t nodeId;
   std::ifstream file (traceFile);
   std::string line;

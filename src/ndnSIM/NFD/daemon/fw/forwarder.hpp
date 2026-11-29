@@ -275,6 +275,27 @@ NFD_PUBLIC_WITH_TESTS_ELSE_PRIVATE: // pipelines
   onNewNextHop(const Name& prefix, const fib::NextHop& nextHop);
 
 private:
+  void
+  OnIncomingPushBeacon(const Interest& interest, const FaceEndpoint& ingress);
+
+  bool
+  HandlePushAlert(const Data& data, const FaceEndpoint& ingress,
+                  const ns3::caf::ZoR& zor, ns3::Ptr<ns3::Node> node,
+                  ns3::Ptr<ns3::caf::Context> ctx);
+
+  bool
+  HandleDcnAlert(const Data& data, const FaceEndpoint& ingress,
+                 const ns3::caf::ZoR& zor, ns3::Ptr<ns3::Node> node,
+                 ns3::Ptr<ns3::caf::Context> ctx);
+
+  void
+  DeferredPushData(shared_ptr<const Data> data, shared_ptr<Face> egress);
+
+  void
+  DeferredDcnAlert(shared_ptr<const Data> data, shared_ptr<Face> egress,
+                   ns3::Ptr<ns3::Node> node, ns3::Ptr<ns3::caf::Context> ctx,
+                   uint64_t creationNs);
+
   /** \brief set a new expiry timer (now + \p duration) on a PIT entry
    */
   void

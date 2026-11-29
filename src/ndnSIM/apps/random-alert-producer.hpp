@@ -12,6 +12,8 @@
 
 #include "alert-producer.hpp"
 
+#include <cstdint>
+
 namespace ns3 {
   
 namespace ndn {
@@ -24,12 +26,16 @@ public:
   
   void
   SetZoR(std::shared_ptr<caf::ZoR> zor) { m_zor = zor; } 
+
+  void
+  ConfigureBenchmark(int64_t stream);
   
 private:
   EventId m_sendEvent;
   Ptr<UniformRandomVariable> m_rand;
   uint32_t m_seq;
   std::shared_ptr<caf::ZoR> m_zor;
+  bool m_benchmark;
   TracedCallback<Ptr<App>, shared_ptr<const Data>, uint32_t> m_alertSent;
 
   void 

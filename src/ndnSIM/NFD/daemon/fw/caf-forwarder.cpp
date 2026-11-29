@@ -44,6 +44,12 @@
 #include "model/caf-context.hpp"
 #include "model/caf-zor.hpp"
 #include "model/caf-routing.hpp"
+#include "model/caf-alert-names.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <exception>
+#include <limits>
 #include <memory>
 #include <tuple>
 
@@ -93,6 +99,57 @@ checkInside(ns3::Ptr<ns3::Node> node, const ns3::caf::ZoR& zor)
   return false;
 }
 
+static bool
+parseEmergencyAlert(const Name& name, uint64_t& creationNs,
+                    std::unique_ptr<ns3::caf::ZoR>& zor)
+{
+  const auto& prefix = ns3::caf::EmergencyAlertPrefix();
+  if (!prefix.isPrefixOf(name) || name.size() != prefix.size() + 4) {
+    return false;
+  }
+
+  try {
+    (void)name[prefix.size()].toNumber();
+    if (!name[prefix.size() + 1].isSequenceNumber() ||
+        !name[prefix.size() + 2].isVersion() ||
+        !name[prefix.size() + 3].isZoR()) {
+      return false;
+    }
+    (void)name[prefix.size() + 1].toSequenceNumber();
+    creationNs = name[prefix.size() + 2].toVersion();
+    zor = name[prefix.size() + 3].toZoR();
+  }
+  catch (const std::exception&) {
+    return false;
+  }
+
+  return zor != nullptr && zor->getType() != ns3::caf::NEIGHBOR;
+}
+
+static bool
+isFinitePoint(const ns3::caf::Point& point)
+{
+  return std::isfinite(point.x) && std::isfinite(point.y);
+}
+
+static bool
+isValidDcnAge(uint64_t creationNs)
+{
+  const uint64_t nowNs = static_cast<uint64_t>(ns3::Simulator::Now().GetNanoSeconds());
+  return creationNs <= nowNs && nowNs - creationNs < 10000000000ULL;
+}
+
+static ns3::caf::Point
+getNodePosition(ns3::Ptr<ns3::Node> node)
+{
+  auto mobility = node->GetObject<ns3::MobilityModel>();
+  if (mobility == nullptr) {
+    return {std::numeric_limits<float>::quiet_NaN(),
+            std::numeric_limits<float>::quiet_NaN()};
+  }
+  return convertToPoint(mobility->GetPosition());
+}
+
 bool
 Forwarder::OnIncomingAlert(const Data& data, const FaceEndpoint& ingress)
 {
@@ -121,6 +178,23 @@ Forwarder::OnIncomingAlert(const Data& data, const FaceEndpoint& ingress)
   if (ctx->GetNodeStatus() != caf::NODE_STATUS_ACTIVE) {
     NFD_LOG_DEBUG("in=" << ingress << " alert=" << data.getName() << " decision=drop since node is inactive");
     return false;
+  }
+
+  const auto forwardingMode = caf::GetForwardingMode();
+  if ((forwardingMode == caf::FORWARDING_PUSH_VNDN ||
+       forwardingMode == caf::FORWARDING_DCN_ROUNDABOUT) &&
+      caf::EmergencyAlertPrefix().isPrefixOf(data.getName())) {
+    ctx->EmitAlertIncoming(node->GetId(), data.getName());
+    uint64_t creationNs = 0;
+    std::unique_ptr<caf::ZoR> emergencyZoR;
+    if (!parseEmergencyAlert(data.getName(), creationNs, emergencyZoR)) {
+      return false;
+    }
+    (void)creationNs;
+    if (forwardingMode == caf::FORWARDING_PUSH_VNDN) {
+      return HandlePushAlert(data, ingress, *emergencyZoR, node, ctx);
+    }
+    return HandleDcnAlert(data, ingress, *emergencyZoR, node, ctx);
   }
 
   ctx->EmitAlertIncoming(node->GetId(), data.getName());
@@ -167,6 +241,143 @@ Forwarder::OnIncomingAlert(const Data& data, const FaceEndpoint& ingress)
 }
 
 void
+Forwarder::OnIncomingPushBeacon(const Interest& interest, const FaceEndpoint& ingress)
+{
+  using namespace ns3;
+  if (caf::GetForwardingMode() != caf::FORWARDING_PUSH_VNDN) {
+    return;
+  }
+
+  Ptr<Node> node = nullptr;
+  Ptr<caf::Context> ctx = nullptr;
+  const uint32_t nodeId = Simulator::GetContext();
+  if (nodeId != 0xffffffff) {
+    node = NodeList::GetNode(nodeId);
+    if (node != nullptr) {
+      ctx = node->GetObject<caf::Context>();
+    }
+  }
+  if (node == nullptr || ctx == nullptr ||
+      ctx->GetNodeStatus() != caf::NODE_STATUS_ACTIVE ||
+      (ctx->GetNodeType() != caf::NODE_TYPE_VEHICLE &&
+       ctx->GetNodeType() != caf::NODE_TYPE_RSU) ||
+      ctx->GetContextFor(ingress.face.getId()) != caf::Context::V2X_FACE ||
+      ingress.face.getScope() != ::ndn::nfd::FACE_SCOPE_NON_LOCAL) {
+    return;
+  }
+
+  const Name dataName = interest.getName().getSubName(caf::PushBeaconPrefix().size());
+  uint64_t creationNs = 0;
+  std::unique_ptr<caf::ZoR> zor;
+  if (!parseEmergencyAlert(dataName, creationNs, zor) ||
+      ctx->GetAlertStore()->IsDuplicate(dataName)) {
+    return;
+  }
+
+  auto synthetic = std::make_shared<Interest>(dataName);
+  synthetic->setCanBePrefix(false);
+  synthetic->setMustBeFresh(false);
+  synthetic->setInterestLifetime(20_ms);
+  auto [pitEntry, isNew] = m_pit.insert(*synthetic);
+  if (pitEntry == nullptr || pitEntry->isSatisfied || pitEntry->hasInRecords()) {
+    return;
+  }
+  if (isNew) {
+    this->setExpiryTimer(pitEntry, 20_ms);
+  }
+  pitEntry->insertOrUpdateOutRecord(ingress.face, *synthetic);
+}
+
+void
+Forwarder::DeferredPushData(shared_ptr<const Data> data, shared_ptr<Face> egress)
+{
+  this->onOutgoingData(*data, *egress);
+}
+
+bool
+Forwarder::HandlePushAlert(const Data& data, const FaceEndpoint& ingress,
+                           const ns3::caf::ZoR& zor, ns3::Ptr<ns3::Node> node,
+                           ns3::Ptr<ns3::caf::Context> ctx)
+{
+  using namespace ns3;
+  const Name& name = data.getName();
+  if (zor.getType() == caf::NEIGHBOR || node == nullptr || ctx == nullptr ||
+      ctx->GetNodeStatus() != caf::NODE_STATUS_ACTIVE) {
+    return false;
+  }
+
+  auto* alertStore = ctx->GetAlertStore();
+  if (ingress.face.getScope() == ::ndn::nfd::FACE_SCOPE_LOCAL) {
+    if (ctx->GetNodeType() != caf::NODE_TYPE_VEHICLE) {
+      return false;
+    }
+    const auto nodePos = getNodePosition(node);
+    if (!isFinitePoint(nodePos)) {
+      return false;
+    }
+    const auto v2xId = ctx->GetFaceIdFor(caf::Context::V2X_FACE);
+    Face* v2xFace = v2xId == 0 ? nullptr : m_faceTable.get(v2xId);
+    if (v2xFace == nullptr || !alertStore->InsertOrUpdate({name, caf::NODE_TYPE_VEHICLE, nodePos})) {
+      return false;
+    }
+
+    Name beaconName = caf::PushBeaconPrefix();
+    beaconName.append(name);
+    Interest beacon(beaconName);
+    beacon.setCanBePrefix(false);
+    beacon.setMustBeFresh(false);
+    beacon.setInterestLifetime(20_ms);
+    v2xFace->sendInterest(beacon);
+    ++m_counters.nOutInterests;
+
+    Simulator::Schedule(MilliSeconds(1), &Forwarder::DeferredPushData, this,
+                        data.shared_from_this(), v2xFace->shared_from_this());
+    return false;
+  }
+
+  if ((ctx->GetNodeType() != caf::NODE_TYPE_VEHICLE &&
+       ctx->GetNodeType() != caf::NODE_TYPE_RSU) ||
+      ingress.face.getScope() != ::ndn::nfd::FACE_SCOPE_NON_LOCAL ||
+      ctx->GetContextFor(ingress.face.getId()) != caf::Context::V2X_FACE) {
+    return false;
+  }
+
+  Interest exactInterest(name);
+  exactInterest.setCanBePrefix(false);
+  auto pitEntry = m_pit.find(exactInterest);
+  if (pitEntry == nullptr || pitEntry->getName() != name || pitEntry->isSatisfied ||
+      pitEntry->hasInRecords()) {
+    return false;
+  }
+  auto outRecord = pitEntry->getOutRecord(ingress.face);
+  if (outRecord == pitEntry->out_end() ||
+      outRecord->getExpiry() <= time::steady_clock::now()) {
+    return false;
+  }
+
+  auto mobility = node->GetObject<MobilityModel>();
+  const auto nodePos = mobility == nullptr ? caf::Point{} : getNodePosition(node);
+  if (ctx->GetNodeType() == caf::NODE_TYPE_VEHICLE &&
+      (mobility == nullptr || !isFinitePoint(nodePos))) {
+    return false;
+  }
+  if (alertStore->IsDuplicate(name)) {
+    return false;
+  }
+  alertStore->InsertOrUpdate({name, caf::NODE_TYPE_NONE, nodePos});
+
+  pitEntry->deleteOutRecord(ingress.face);
+  pitEntry->isSatisfied = true;
+  if (ctx->GetNodeType() == caf::NODE_TYPE_VEHICLE && zor.contains(nodePos)) {
+    return true;
+  }
+
+  m_cs.insert(data);
+  this->setExpiryTimer(pitEntry, 0_ms);
+  return false;
+}
+
+void
 Forwarder::OnOutgoingAlert(const Data& data, Face& egress, ns3::Ptr<ns3::Node> node, ns3::Ptr<ns3::caf::Context> ctx)
 {
   using namespace ns3;
@@ -189,6 +400,132 @@ Forwarder::OnOutgoingAlert(const Data& data, Face& egress, ns3::Ptr<ns3::Node> n
   }
   
   this->onOutgoingData(data, egress);
+}
+
+bool
+Forwarder::HandleDcnAlert(const Data& data, const FaceEndpoint& ingress,
+                          const ns3::caf::ZoR& zor, ns3::Ptr<ns3::Node> node,
+                          ns3::Ptr<ns3::caf::Context> ctx)
+{
+  using namespace ns3;
+  const Name& name = data.getName();
+  if (node == nullptr || ctx == nullptr || zor.getType() == caf::NEIGHBOR ||
+      ctx->GetNodeType() != caf::NODE_TYPE_VEHICLE ||
+      ctx->GetNodeStatus() != caf::NODE_STATUS_ACTIVE) {
+    return false;
+  }
+
+  const auto v2vId = ctx->GetFaceIdFor(caf::Context::V2V_FACE);
+  Face* v2vFace = v2vId == 0 ? nullptr : m_faceTable.get(v2vId);
+  const auto nodePos = getNodePosition(node);
+  if (v2vFace == nullptr || !isFinitePoint(nodePos)) {
+    return false;
+  }
+
+  auto* alertStore = ctx->GetAlertStore();
+  if (ingress.face.getScope() == ::ndn::nfd::FACE_SCOPE_LOCAL) {
+    if (!alertStore->InsertOrUpdate({name, caf::NODE_TYPE_VEHICLE, nodePos})) {
+      return false;
+    }
+    this->OnOutgoingAlert(data, *v2vFace, node, ctx);
+    return false;
+  }
+
+  if (ingress.face.getScope() != ::ndn::nfd::FACE_SCOPE_NON_LOCAL ||
+      ctx->GetContextFor(ingress.face.getId()) != caf::Context::V2V_FACE) {
+    return false;
+  }
+
+  uint64_t creationNs = 0;
+  std::unique_ptr<caf::ZoR> parsedZoR;
+  if (!parseEmergencyAlert(name, creationNs, parsedZoR) ||
+      creationNs > static_cast<uint64_t>(Simulator::Now().GetNanoSeconds()) ||
+      !isValidDcnAge(creationNs) || !checkInside(node, zor) ||
+      !zor.contains(nodePos)) {
+    return false;
+  }
+
+  auto senderPositionTag = data.getTag<lp::SenderPositionTag>();
+  if (senderPositionTag == nullptr) {
+    return false;
+  }
+  const auto senderPos = convertToPoint(senderPositionTag->getPos());
+  if (!isFinitePoint(senderPos)) {
+    return false;
+  }
+
+  auto* registry = ctx->GetDeferredRegistry();
+  if (alertStore->IsDuplicate(name)) {
+    if (registry->IsRegistered(name)) {
+      registry->Cancel(name);
+    }
+    else {
+      ctx->EmitAlertDuplicate(node->GetId(), name);
+    }
+    return false;
+  }
+  alertStore->InsertOrUpdate({name, caf::NODE_TYPE_VEHICLE, senderPos});
+
+  const double dx = static_cast<double>(nodePos.x) - senderPos.x;
+  const double dy = static_cast<double>(nodePos.y) - senderPos.y;
+  bool isRedSector = (dx == 0.0 && dy == 0.0);
+  if (!isRedSector) {
+    constexpr double pi = 3.14159265358979323846;
+    double bearing = std::atan2(dy, dx) * 180.0 / pi;
+    if (bearing < 0.0) {
+      bearing += 360.0;
+    }
+    for (double cardinal : {0.0, 90.0, 180.0, 270.0}) {
+      double difference = std::abs(bearing - cardinal);
+      difference = std::min(difference, 360.0 - difference);
+      if (difference <= 22.5) {
+        isRedSector = true;
+        break;
+      }
+    }
+  }
+
+  const double previousRadius = std::hypot(static_cast<double>(senderPos.x),
+                                           static_cast<double>(senderPos.y));
+  const double currentRadius = std::hypot(static_cast<double>(nodePos.x),
+                                          static_cast<double>(nodePos.y));
+  const double outwardProgress = std::clamp((currentRadius - previousRadius) / 250.0,
+                                             -1.0, 1.0);
+  const double jitterMs = ctx->GetDcnJitterMs(node->GetId(), isRedSector ? 0.0 : 1.0,
+                                               isRedSector ? 1.0 : 2.0);
+  const double delayMs = 5.0 * (1.0 - outwardProgress) + jitterMs;
+  EventId event = Simulator::Schedule(MilliSeconds(delayMs),
+                                      &Forwarder::DeferredDcnAlert, this,
+                                      data.shared_from_this(), v2vFace->shared_from_this(),
+                                      node, ctx, creationNs);
+  registry->Register(name, event);
+  return true;
+}
+
+void
+Forwarder::DeferredDcnAlert(shared_ptr<const Data> data, shared_ptr<Face> egress,
+                            ns3::Ptr<ns3::Node> node, ns3::Ptr<ns3::caf::Context> ctx,
+                            uint64_t creationNs)
+{
+  using namespace ns3;
+  if (data == nullptr || egress == nullptr || node == nullptr || ctx == nullptr) {
+    return;
+  }
+  ctx->GetDeferredRegistry()->Complete(data->getName());
+
+  uint64_t encodedCreationNs = 0;
+  std::unique_ptr<caf::ZoR> zor;
+  const auto nodePos = getNodePosition(node);
+  if (!parseEmergencyAlert(data->getName(), encodedCreationNs, zor) ||
+      encodedCreationNs != creationNs || !isValidDcnAge(creationNs) ||
+      ctx->GetNodeType() != caf::NODE_TYPE_VEHICLE ||
+      ctx->GetNodeStatus() != caf::NODE_STATUS_ACTIVE ||
+      ctx->GetContextFor(egress->getId()) != caf::Context::V2V_FACE ||
+      !isFinitePoint(nodePos) || !checkInside(node, *zor) || !zor->contains(nodePos)) {
+    return;
+  }
+
+  this->OnOutgoingAlert(*data, *egress, node, ctx);
 }
 
 void

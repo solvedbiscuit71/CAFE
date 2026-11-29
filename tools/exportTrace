@@ -1,9 +1,15 @@
 #!/bin/bash
 
 # Path to your SUMO tools
-scene_dir="sumo/$1"
+if [[ $# -lt 1 ]]; then
+    echo "Usage: $0 <scene> [seed]" >&2
+    exit 2
+fi
 
-if [[ ! -f $TRACE_EXPORTER ]]; then
+scene_name=$1
+scene_dir="sumo/$scene_name"
+
+if [[ ! -f ${TRACE_EXPORTER:-} ]]; then
     echo "$TRACE_EXPORTER file doesn't exists"
     echo "export \$TRACE_EXPORTER in your .bashrc"
     exit 1
@@ -21,23 +27,37 @@ cd "$scene_dir"
 
 # Run SUMO
 seed_args=()
-if [[ -n "$2" ]]; then
+if [[ -n "${2:-}" ]]; then
 	seed_args=(--seed "$2")
 fi
-sumo -c "$1.sumocfg" --fcd-output="fcd-trace.xml" "${seed_args[@]}"
-
-# Check if SUMO ran successfully
-if [ $? -ne 0 ]; then
-	echo "Error: SUMO simulation failed."
-	exit
+rm -f fcd-trace.xml
+if ! sumo -c "$scene_name.sumocfg" --fcd-output="fcd-trace.xml" "${seed_args[@]}"; then
+	echo "Error: SUMO simulation failed." >&2
+	rm -f fcd-trace.xml
+	exit 1
 fi
 
-# Convert the FCD trace to ns2 mobility trace
-python3 "$TRACE_EXPORTER" --fcd-input="fcd-trace.xml" --ns2mobility-output="$1.tcl"
+# Convert to a fresh temporary mobility file; never move stale output after a converter failure.
+mobility_tmp="$scene_name.tmp.$$.tcl"
+rm -f "$mobility_tmp"
+if ! python3 "$TRACE_EXPORTER" --fcd-input="fcd-trace.xml" --ns2mobility-output="$mobility_tmp"; then
+	echo "Error: trace converter failed." >&2
+	rm -f fcd-trace.xml "$mobility_tmp"
+	exit 1
+fi
+if [[ ! -s "$mobility_tmp" ]]; then
+	echo "Error: trace converter produced no nonempty mobility output." >&2
+	rm -f fcd-trace.xml "$mobility_tmp"
+	exit 1
+fi
 
 # Remove fcd-trace.xml file and move .tcl file into trace directory
-rm fcd-trace.xml
-mv "$1.tcl" ../../trace/
+rm -f fcd-trace.xml
+if ! mv "$mobility_tmp" "../../trace/$scene_name.tcl"; then
+	echo "Error: cannot publish mobility trace." >&2
+	rm -f "$mobility_tmp"
+	exit 1
+fi
 
 echo "-----------------------------------"
 echo "Simulation completed."

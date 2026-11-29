@@ -154,6 +154,16 @@ Context::SetFaceIdContext(nfd::face::FaceId faceId, std::string context)
   m_faceContextMap.insert(FaceIdContextMap::value_type(faceId, context));
 }
 
+double
+Context::GetDcnJitterMs(uint32_t nodeId, double lower, double upper)
+{
+  if (m_dcnJitter == nullptr) {
+    m_dcnJitter = CreateObject<UniformRandomVariable>();
+    m_dcnJitter->SetStream(1000000 + nodeId);
+  }
+  return m_dcnJitter->GetValue(lower, upper);
+}
+
 nfd::face::FaceId
 Context::GetFaceIdFor(std::string context) const
 {

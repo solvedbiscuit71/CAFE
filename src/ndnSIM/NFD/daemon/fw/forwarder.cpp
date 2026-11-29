@@ -42,6 +42,7 @@
 #include <ndn-cxx/lp/tags.hpp>
 
 #include "face/null-face.hpp"
+#include "model/caf-alert-names.hpp"
 
 namespace nfd {
 
@@ -139,6 +140,21 @@ Forwarder::onIncomingInterest(const Interest& interest, const FaceEndpoint& ingr
     NFD_LOG_DEBUG("onIncomingInterest in=" << ingress
                   << " interest=" << interest.getName() << " violates /localhost");
     // drop
+    return;
+  }
+
+  if (ns3::caf::PushBeaconPrefix().isPrefixOf(interest.getName())) {
+    if (ns3::caf::GetForwardingMode() == ns3::caf::FORWARDING_PUSH_VNDN) {
+      this->OnIncomingPushBeacon(interest, ingress);
+    }
+    return;
+  }
+
+  const auto forwardingMode = ns3::caf::GetForwardingMode();
+  if (ingress.face.getScope() == ndn::nfd::FACE_SCOPE_NON_LOCAL &&
+      (forwardingMode == ns3::caf::FORWARDING_PUSH_VNDN ||
+       forwardingMode == ns3::caf::FORWARDING_DCN_ROUNDABOUT) &&
+      ns3::caf::EmergencyAlertPrefix().isPrefixOf(interest.getName())) {
     return;
   }
 

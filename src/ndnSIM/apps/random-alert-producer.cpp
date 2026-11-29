@@ -53,8 +53,15 @@ TypeId RandomAlertProducer::GetTypeId(void) {
 }
 
 RandomAlertProducer::RandomAlertProducer() 
-  : m_rand(CreateObject<UniformRandomVariable>()), m_seq(0), m_zor(nullptr)
+  : m_rand(CreateObject<UniformRandomVariable>()), m_seq(0), m_zor(nullptr), m_benchmark(false)
 {
+}
+
+void
+RandomAlertProducer::ConfigureBenchmark(int64_t stream)
+{
+  m_rand->SetStream(stream);
+  m_benchmark = true;
 }
 
 void
@@ -119,6 +126,9 @@ RandomAlertProducer::AlertSupplier()
 {
   Name dataName(m_prefix);
   dataName.appendSequenceNumber(m_seq++);
+  if (m_benchmark) {
+    dataName.appendVersion(Simulator::Now().GetNanoSeconds());
+  }
   if (m_zor) {
     dataName.appendZoR(*m_zor);
   } else {
