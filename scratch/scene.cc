@@ -101,7 +101,7 @@ main (int argc, char *argv[])
   // ------------------------------------------------------------
   double startTime = 60.0;
   double stopTime = 120.0;
-  double degradation = 0.0;
+  double availability = 1.0;
   bool enableHello = false;
   double threshold = 0.5;
   uint32_t batchProgressCurrent = 0;
@@ -112,7 +112,7 @@ main (int argc, char *argv[])
   CommandLine cmd;
   cmd.AddValue("startTime", "Start time (default: 60s)", startTime);
   cmd.AddValue("stopTime", "Stop time (default: 90s)", stopTime);
-  cmd.AddValue("degradation", "Fraction of RSUs to disable [0,1] (default: 0)", degradation);
+  cmd.AddValue("availability", "Fraction of RSUs to keep active [0,1] (default: 1)", availability);
   cmd.AddValue("enableHello", "Whether to enable hello messages or not (default: false)", enableHello);
   cmd.AddValue("threshold", "Probability threshold for alert producer (default: 0.5)", threshold);
   cmd.AddValue("batchProgressCurrent", "Current batch simulation number", batchProgressCurrent);
@@ -123,8 +123,8 @@ main (int argc, char *argv[])
   gBatchProgressCurrent = batchProgressCurrent;
   gBatchProgressTotal = batchProgressTotal;
 
-  if (!(degradation >= 0.0 && degradation <= 1.0)) {
-    std::cerr << "Invalid degradation: " << degradation << " (expected [0,1])" << std::endl;
+  if (!(availability >= 0.0 && availability <= 1.0)) {
+    std::cerr << "Invalid availability: " << availability << " (expected [0,1])" << std::endl;
     return 1;
   }
 
@@ -140,7 +140,7 @@ main (int argc, char *argv[])
   std::cout << "CLI arguments:" << '\n' 
             << "| startTime="<<startTime << '\n'
             << "| stopTime="<<stopTime << '\n'
-            << "| degradation="<<degradation << '\n'
+            << "| availability="<<availability << '\n'
             << "| enableHello="<<enableHello << '\n'
             << "| threshold="<<threshold << '\n'
             << "| forwarding="<<forwarding << std::endl;
@@ -215,7 +215,7 @@ main (int argc, char *argv[])
 
   std::vector<bool> rsuActive(numRsu, true);
   uint32_t numDisabled = static_cast<uint32_t>(
-      std::floor(degradation * static_cast<double>(numRsu)));
+      std::floor((1.0 - availability) * static_cast<double>(numRsu)));
   if (numDisabled > numRsu) numDisabled = numRsu;
 
   std::vector<uint32_t> order(numRsu);

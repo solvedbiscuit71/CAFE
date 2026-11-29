@@ -12,7 +12,7 @@ START_TIME = 60
 STOP_TIME = 120
 RNG_RUN_BASE = 47
 DEFAULT_CONFIG = os.path.join(ROOT, 'scripts', 'scene.json')
-CASE_KEYS = frozenset(('probability', 'degradation', 'geocast', 'runs'))
+CASE_KEYS = frozenset(('probability', 'availability', 'geocast', 'runs'))
 EXPECTED_FLOWS = 24
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,7 +24,7 @@ def fmt(value):
 
 
 def case_key(case):
-    return (fmt(case['probability']), fmt(case['degradation']), case['geocast'])
+    return (fmt(case['probability']), fmt(case['availability']), case['geocast'])
 
 
 def trace_folder_name(now=None):
@@ -108,7 +108,7 @@ def load_config(path):
             fail(f"Invalid config {path}: {label} has " + " and ".join(parts))
 
         probability = raw['probability']
-        degradation = raw['degradation']
+        availability = raw['availability']
         geocast = raw['geocast']
         runs = raw['runs']
 
@@ -117,10 +117,10 @@ def load_config(path):
         if not (0.0 < probability <= 1.0):
             fail(f"Invalid config {path}: {label}.probability must be in (0,1]")
 
-        if isinstance(degradation, bool) or not isinstance(degradation, (int, float)):
-            fail(f"Invalid config {path}: {label}.degradation must be a number")
-        if not (0.0 <= degradation <= 1.0):
-            fail(f"Invalid config {path}: {label}.degradation must be in [0,1]")
+        if isinstance(availability, bool) or not isinstance(availability, (int, float)):
+            fail(f"Invalid config {path}: {label}.availability must be a number")
+        if not (0.0 <= availability <= 1.0):
+            fail(f"Invalid config {path}: {label}.availability must be in [0,1]")
 
         if isinstance(geocast, bool) or not isinstance(geocast, int) or geocast not in (0, 1):
             fail(f"Invalid config {path}: {label}.geocast must be 0 or 1")
@@ -128,15 +128,15 @@ def load_config(path):
         if isinstance(runs, bool) or not isinstance(runs, int) or runs < 1:
             fail(f"Invalid config {path}: {label}.runs must be an integer >= 1")
 
-        key = (fmt(probability), fmt(degradation), geocast)
+        key = (fmt(probability), fmt(availability), geocast)
         if key in seen:
             fail(f"Invalid config {path}: {label} duplicates cases[{seen[key]}] "
-                 f"(same probability, degradation, and geocast -> same log filename)")
+                 f"(same probability, availability, and geocast -> same log filename)")
         seen[key] = index
 
         cases.append({
             'probability': float(probability),
-            'degradation': float(degradation),
+            'availability': float(availability),
             'geocast': geocast,
             'runs': runs,
         })
@@ -200,7 +200,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', default=DEFAULT_CONFIG,
                         help="JSON file with a 'cases' array of "
-                             "{probability, degradation, geocast, runs} objects "
+                             "{probability, availability, geocast, runs} objects "
                              "(default: scripts/scene.json)")
     args = parser.parse_args()
     cases = load_config(args.config)
@@ -235,7 +235,7 @@ def main():
                     rng_run = RNG_RUN_BASE + run - 1
                     forwarding = 'geocast' if case['geocast'] else 'broadcast'
                     trace_name = (
-                        f"g-{case['geocast']}-p-{fmt(probability)}-d-{fmt(case['degradation'])}-run-{run}.csv"
+                        f"g-{case['geocast']}-p-{fmt(probability)}-a-{fmt(case['availability'])}-run-{run}.csv"
                     )
                     trace_fd, temporary_trace_path = tempfile.mkstemp(
                         prefix='.alertTrace-', suffix='.csv',
@@ -246,7 +246,7 @@ def main():
                     final_trace_path = os.path.join(trace_dir, trace_name)
                     simulation = (
                         f"scene --RngRun={rng_run} --startTime={START_TIME} "
-                        f"--stopTime={STOP_TIME} --degradation={fmt(case['degradation'])} "
+                        f"--stopTime={STOP_TIME} --availability={fmt(case['availability'])} "
                         f"--forwarding={forwarding} --enableHello "
                         f"--batchProgressCurrent={completed_runs} "
                         f"--batchProgressTotal={total_runs} --alertTrace={trace_path}"
@@ -274,13 +274,13 @@ def main():
     print()
     print(f"Total time: {format_duration(total_elapsed)}")
     print("Time per configuration:")
-    headers = ('Probability', 'Degradation', 'Forwarding', 'Runs', 'Elapsed')
+    headers = ('Probability', 'Availability', 'Forwarding', 'Runs', 'Elapsed')
     rows = []
     for case in cases:
         forwarding = 'geocast' if case['geocast'] else 'broadcast'
         rows.append((
             fmt(case['probability']),
-            fmt(case['degradation']),
+            fmt(case['availability']),
             forwarding,
             str(case['runs']),
             format_duration(case_times[case_key(case)]),

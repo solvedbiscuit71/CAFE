@@ -10,7 +10,7 @@ import statistics as stats
 # an alert is considered satisfiable if delay is less than 10ms
 TRACE_NAME_RE = re.compile(
     r'^g-(?P<geocast>[01])-p-(?P<probability>[0-9.]+)'
-    r'-d-(?P<degradation>[0-9.]+)-run-(?P<run>[0-9]+)\.csv$'
+    r'-a-(?P<availability>[0-9.]+)-run-(?P<run>[0-9]+)\.csv$'
 )
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRACE_DIR = os.path.join(ROOT, 'trace')
@@ -164,17 +164,17 @@ def generate_results(trace_dir, filename):
         match = TRACE_NAME_RE.match(trace_filename)
         if not match:
             if trace_filename.lower().endswith('.csv'):
-                print(f"Skipping {trace_filename}: expected g-<0|1>-p-<probability>-d-<degradation>-run-<run>.csv")
+                print(f"Skipping {trace_filename}: expected g-<0|1>-p-<probability>-a-<availability>-run-<run>.csv")
             continue
 
-        key = (match.group('geocast'), match.group('probability'), match.group('degradation'))
+        key = (match.group('geocast'), match.group('probability'), match.group('availability'))
         groups[key].append(analyze_alert_trace(trace_path))
 
     if not groups:
         fail(f"No alert trace CSV files found in {trace_dir}")
 
     report = []
-    for (geocast, probability, degradation), run_metrics in groups.items():
+    for (geocast, probability, availability), run_metrics in groups.items():
         combined = combine_runs(run_metrics)
         values = (
             f"{combined['pdr']:.2f} ± {combined['pdr_moe']:.2f},"
@@ -184,13 +184,13 @@ def generate_results(trace_dir, filename):
             f"{combined['failure_rate']:.2f}"
         )
         forwarding = 'geocast' if geocast == '1' else 'broadcast'
-        degradation_percent = f"{float(degradation) * 100:g}"
-        report.append([probability, degradation_percent, forwarding, str(combined['runs']), values])
+        availability_percent = f"{float(availability) * 100:g}"
+        report.append([probability, availability_percent, forwarding, str(combined['runs']), values])
 
-    report.sort(key=lambda entry: (float(entry[0]), -float(entry[1]), entry[2] != 'broadcast'))
+    report.sort(key=lambda entry: (float(entry[0]), float(entry[1]), entry[2] != 'broadcast'))
 
     with open(filename, 'w') as file:
-        file.write('Probability,Degradation (%),Forwarding,Runs,PDR (%),PSR (%),Delay (ms),Duplicate Rate (%),Failure Rate (%)\n')
+        file.write('Probability,Availability (%),Forwarding,Runs,PDR (%),PSR (%),Delay (ms),Duplicate Rate (%),Failure Rate (%)\n')
         for entry in report:
             file.write(','.join(entry) + '\n')
 
@@ -234,7 +234,7 @@ def main():
     )
     parser.add_argument(
         'folder', nargs='?',
-        help="Folder containing g-<0|1>-p-<probability>-d-<degradation>-run-<run>.csv "
+        help="Folder containing g-<0|1>-p-<probability>-a-<availability>-run-<run>.csv "
              "(omit to choose interactively from trace/ subfolders)",
     )
     args = parser.parse_args()
