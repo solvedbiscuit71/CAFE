@@ -2,7 +2,7 @@
 
 <routes xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/routes_file.xsd">
 
-    <flow id="flow_E0" begin="0.00" departLane="random" departSpeed="24.00" from="E0" to="E0" end="300.00" probability="0.5"/>
-    <flow id="flow_minusE0" begin="0.00" departLane="random" departSpeed="24.00" from="-E0" to="-E0" end="300.00" probability="0.5"/>
+    <flow id="flow_E0" begin="0.00" departLane="random" from="E0" to="E0" end="60.00" probability="0.5"/>
+    <flow id="flow_minusE0" begin="0.00" departLane="random" from="-E0" to="-E0" end="60.00" probability="0.5"/>
 
 </routes>

@@ -52,7 +52,11 @@ AlertConsumer::StartApplication() {
 }
 
 void 
-AlertConsumer::StopApplication() { App::StopApplication(); }
+AlertConsumer::StopApplication()
+{
+  Simulator::Cancel(m_eventId);
+  App::StopApplication();
+}
 
 void
 AlertConsumer::OnData(shared_ptr<const ndn::Data> data)

@@ -23,10 +23,13 @@
 #include "model/caf-context.hpp"
 #include "ndn-block-header.hpp"
 #include "../utils/ndn-ns3-packet-tag.hpp"
+#include "../utils/alert-packet-tag.hpp"
 
 #include <ndn-cxx/encoding/block.hpp>
 #include <ndn-cxx/interest.hpp>
 #include <ndn-cxx/data.hpp>
+#include <ndn-cxx/lp/packet.hpp>
+#include <ndn-cxx/lp/fields.hpp>
 
 #include "ns3/address.h"
 #include "ns3/ipv6-address.h"
@@ -126,6 +129,34 @@ WifiNetDeviceTransport::doSend(const Block& packet)
   Ptr<ns3::Packet> ns3Packet = Create<ns3::Packet>();
   ns3Packet->AddHeader(header);
   ns3Packet->AddHeader(nodeType);
+
+  try {
+    if (header.getBlock().type() == ::ndn::lp::tlv::LpPacket) {
+      ::ndn::lp::Packet lpPacket(header.getBlock());
+      if (lpPacket.has<::ndn::lp::FragmentField>() &&
+          !lpPacket.has<::ndn::lp::FragIndexField>() &&
+          !lpPacket.has<::ndn::lp::FragCountField>()) {
+        auto fragment = lpPacket.get<::ndn::lp::FragmentField>();
+        auto fragmentBuffer = std::make_shared<::ndn::Buffer>();
+        fragmentBuffer->assign(fragment.first, fragment.second);
+        ::ndn::Block innerBlock(fragmentBuffer);
+        if (innerBlock.type() == ::ndn::tlv::Data) {
+          ::ndn::Data data(innerBlock);
+          static const ::ndn::Name alertPrefix("/alert/emergency/veh");
+          const auto& name = data.getName();
+          if (name.size() >= alertPrefix.size() &&
+              name.getPrefix(alertPrefix.size()) == alertPrefix) {
+            AlertPacketTag tag;
+            tag.SetName(name.toUri());
+            ns3Packet->AddPacketTag(tag);
+          }
+        }
+      }
+    }
+  }
+  catch (const std::exception&) {
+    // Malformed or unrelated packets are sent without an alert trace tag.
+  }
 
   NS_LOG_DEBUG("Sending packet(size="<< ns3Packet->GetSize() << ") "
                << "from netDevice with URI" << this->getLocalUri());

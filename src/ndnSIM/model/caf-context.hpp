@@ -190,6 +190,10 @@ public:
   DeferredRegistry* GetDeferredRegistry() { return &m_registry; };
   void EmitAlertIncoming(uint32_t nodeId, const ndn::Name& name) { m_alertIncoming(nodeId, name); }
   void EmitAlertDuplicate(uint32_t nodeId, const ndn::Name& name) { m_alertDuplicate(nodeId, name); }
+  void EmitAlertOutgoing(uint32_t nodeId, const ndn::Name& name, uint64_t faceId, NodeType nodeType)
+  {
+    m_alertOutgoing(nodeId, name, faceId, nodeType);
+  }
 
   static Graph* GetRoutingInfo();
   static NodePosition* GetPositionInfo();
@@ -205,6 +209,7 @@ private:
   double m_txRate;
   TracedCallback<uint32_t, const ndn::Name&> m_alertIncoming;
   TracedCallback<uint32_t, const ndn::Name&> m_alertDuplicate;
+  TracedCallback<uint32_t, const ndn::Name&, uint64_t, NodeType> m_alertOutgoing;
 };
 
 void

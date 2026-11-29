@@ -134,6 +134,9 @@ Context::GetTypeId(void)
     .AddTraceSource("AlertDuplicate", "Duplicate emergency alert dropped by the CAF forwarder",
                     MakeTraceSourceAccessor(&Context::m_alertDuplicate),
                     "ns3::caf::Context::AlertTraceCallback")
+    .AddTraceSource("AlertOutgoing", "Emergency alert forwarded by the CAF forwarder",
+                    MakeTraceSourceAccessor(&Context::m_alertOutgoing),
+                    "ns3::caf::Context::AlertTraceCallback")
     .AddConstructor<Context>()
   ;
   return tid;

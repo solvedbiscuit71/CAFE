@@ -118,6 +118,11 @@ Forwarder::OnIncomingAlert(const Data& data, const FaceEndpoint& ingress)
     return false;
   }
 
+  if (ctx->GetNodeStatus() != caf::NODE_STATUS_ACTIVE) {
+    NFD_LOG_DEBUG("in=" << ingress << " alert=" << data.getName() << " decision=drop since node is inactive");
+    return false;
+  }
+
   ctx->EmitAlertIncoming(node->GetId(), data.getName());
 
   // extract ZoR
@@ -166,6 +171,13 @@ Forwarder::OnOutgoingAlert(const Data& data, Face& egress, ns3::Ptr<ns3::Node> n
 {
   using namespace ns3;
   NFD_LOG_DEBUG("out=" << egress.getId() << " alert=" << data.getName());
+
+  if (ctx->GetNodeStatus() != caf::NODE_STATUS_ACTIVE) {
+    NFD_LOG_DEBUG("out=" << egress.getId() << " alert=" << data.getName() << " decision=drop since node is inactive");
+    return;
+  }
+
+  ctx->EmitAlertOutgoing(node->GetId(), data.getName(), egress.getId(), ctx->GetNodeType());
 
   data.setTag(make_shared<lp::SenderTypeTag>(ctx->GetNodeType()));
   Ptr<MobilityModel> mobility = node->GetObject<MobilityModel>();
