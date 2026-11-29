@@ -43,7 +43,7 @@ def trace_folder_name(now=None):
 
 
 def create_trace_folder():
-    trace_root = os.path.join(ROOT, 'trace')
+    trace_root = os.path.join(ROOT, 'trace', 'scene')
     try:
         os.makedirs(trace_root, exist_ok=True)
     except OSError as error:
@@ -333,7 +333,8 @@ def main():
     with open(route_path, 'r') as route_file:
         original_routes = route_file.read()
 
-    access_dir = tempfile.mkdtemp(prefix='.scene-batch-', dir=os.path.join(ROOT, 'trace'))
+    access_dir = tempfile.mkdtemp(
+        prefix='.scene-batch-', dir=os.path.join(ROOT, 'trace', 'scene'))
     access_path = os.path.join(access_dir, 'out')
     try:
         os.symlink(trace_dir, access_path)

@@ -13,7 +13,7 @@ TRACE_NAME_RE = re.compile(
     r'-run-(?P<run>[0-9]+)\.csv$'
 )
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TRACE_DIR = os.path.join(ROOT, 'trace')
+TRACE_DIR = os.path.join(ROOT, 'trace', 'scene1')
 PLACEMENT_ORDER = {'one-side': 0, 'both-side': 1, 'middle': 2}
 COLLISION_REASONS = {
     'RXING',
@@ -226,7 +226,8 @@ def main():
         description="Aggregate scene1-*.csv traces and write results1.csv into that folder.")
     parser.add_argument(
         'folder', nargs='?',
-        help="Folder containing scene1 alert CSV traces (omit to choose interactively from trace/)")
+        help="Folder containing scene1 alert CSV traces "
+             "(omit to choose interactively from trace/scene1/)")
     args = parser.parse_args()
 
     if args.folder is None:

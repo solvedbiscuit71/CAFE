@@ -1,0 +1,6 @@
+{
+  "alert_probability": 0.5,
+  "runs": 5,
+  "placements": ["one-side", "both-side", "middle"],
+  "deltas": [0, 5, -5, 10, -10, 15, -15, 20, -20]
+}

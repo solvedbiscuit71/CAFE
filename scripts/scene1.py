@@ -1,14 +1,16 @@
 import os
+import argparse
+import json
+import math
 import subprocess
 import sys
 import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RUNS = 3
-PLACEMENTS = ['one-side', 'both-side', 'middle']
-DELTAS = [0, 5, -5, 10, -10, 20, -20]
-ALERT_PROBABILITY = 0.5
+DEFAULT_CONFIG = os.path.join(ROOT, 'scripts', 'scene1.json')
+PLACEMENTS = ('one-side', 'both-side', 'middle')
+CONFIG_KEYS = frozenset(('alert_probability', 'runs', 'placements', 'deltas'))
 
 
 def trace_folder_name(now=None):
@@ -17,7 +19,7 @@ def trace_folder_name(now=None):
 
 
 def create_trace_folder():
-    trace_root = os.path.join(ROOT, 'trace')
+    trace_root = os.path.join(ROOT, 'trace', 'scene1')
     try:
         os.makedirs(trace_root, exist_ok=True)
     except OSError as error:
@@ -57,6 +59,78 @@ def fail(message):
     sys.exit(1)
 
 
+def format_delta(delta):
+    return '0' if delta == 0 else f'{delta:+d}'
+
+
+def load_config(path):
+    try:
+        with open(path, 'r', encoding='utf-8') as config_file:
+            data = json.load(config_file)
+    except FileNotFoundError:
+        fail(f"Config file not found: {path}")
+    except OSError as error:
+        fail(f"Cannot read config file {path}: {error}")
+    except json.JSONDecodeError as error:
+        fail(f"Invalid JSON in {path}: {error}")
+
+    if not isinstance(data, dict):
+        fail(f"Invalid config {path}: expected an object with keys "
+             f"{', '.join(sorted(CONFIG_KEYS))}")
+
+    missing = CONFIG_KEYS - set(data)
+    extra = set(data) - CONFIG_KEYS
+    if missing or extra:
+        parts = []
+        if missing:
+            parts.append(f"missing {sorted(missing)}")
+        if extra:
+            parts.append(f"unknown {sorted(extra)}")
+        fail(f"Invalid config {path}: object has " + " and ".join(parts))
+
+    alert_probability = data['alert_probability']
+    runs = data['runs']
+    placements = data['placements']
+    deltas = data['deltas']
+
+    if isinstance(alert_probability, bool) or not isinstance(alert_probability, (int, float)):
+        fail(f"Invalid config {path}: alert_probability must be a number")
+    if not math.isfinite(alert_probability) or not (0.0 <= alert_probability <= 1.0):
+        fail(f"Invalid config {path}: alert_probability must be in [0,1]")
+
+    if isinstance(runs, bool) or not isinstance(runs, int) or runs < 1:
+        fail(f"Invalid config {path}: runs must be an integer >= 1")
+
+    if not isinstance(placements, list) or not placements:
+        fail(f"Invalid config {path}: placements must be a non-empty array")
+    seen = {}
+    for index, placement in enumerate(placements):
+        if not isinstance(placement, str) or placement not in PLACEMENTS:
+            fail(f"Invalid config {path}: placements[{index}] must be one of "
+                 f"{', '.join(PLACEMENTS)}")
+        if placement in seen:
+            fail(f"Invalid config {path}: placements[{index}] duplicates "
+                 f"placements[{seen[placement]}]")
+        seen[placement] = index
+
+    if not isinstance(deltas, list) or not deltas:
+        fail(f"Invalid config {path}: deltas must be a non-empty array")
+    seen = {}
+    for index, delta in enumerate(deltas):
+        if isinstance(delta, bool) or not isinstance(delta, int):
+            fail(f"Invalid config {path}: deltas[{index}] must be an integer")
+        if delta in seen:
+            fail(f"Invalid config {path}: deltas[{index}] duplicates deltas[{seen[delta]}]")
+        seen[delta] = index
+
+    return {
+        'alert_probability': float(alert_probability),
+        'runs': runs,
+        'placements': list(placements),
+        'deltas': list(deltas),
+    }
+
+
 def run_command(command, progress=None):
     try:
         process = subprocess.Popen(command, cwd=ROOT)
@@ -89,7 +163,18 @@ def run_command(command, progress=None):
 
 
 def main():
-    total_runs = RUNS * len(PLACEMENTS) * len(DELTAS)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--config', default=DEFAULT_CONFIG,
+                        help="JSON file with alert_probability, runs, placements, "
+                             "and deltas (default: scripts/scene1.json)")
+    args = parser.parse_args()
+    config = load_config(args.config)
+    alert_probability = config['alert_probability']
+    runs = config['runs']
+    placements = config['placements']
+    deltas = config['deltas']
+
+    total_runs = runs * len(placements) * len(deltas)
     trace_root = os.path.join(ROOT, 'trace')
     batch_dir = create_trace_folder()
     print(f"Trace folder: {os.path.relpath(batch_dir, ROOT)}", flush=True)
@@ -98,26 +183,26 @@ def main():
 
     completed = 0
     case_times = {(placement, delta): []
-                  for placement in PLACEMENTS for delta in DELTAS}
+                  for placement in placements for delta in deltas}
     batch_start = time.perf_counter()
 
-    for run in range(1, RUNS + 1):
+    for run in range(1, runs + 1):
         run_command([os.path.join(ROOT, 'tools', 'exportTrace'), 'scene1', str(run)])
         source_trace = os.path.join(trace_root, 'scene1.tcl')
         if not os.path.isfile(source_trace):
             fail(f"exportTrace did not produce {source_trace}")
 
-        for placement in PLACEMENTS:
-            for delta in DELTAS:
-                delta_label = '0' if delta == 0 else f'{delta:+d}'
+        for placement in placements:
+            for delta in deltas:
+                delta_label = format_delta(delta)
                 trace_fd, temporary_path = tempfile.mkstemp(
-                    prefix='.scene1Trace-', suffix='.csv', dir=trace_root)
+                    prefix='.scene1Trace-', suffix='.csv', dir=batch_dir)
                 os.close(trace_fd)
                 temp_rel = os.path.relpath(temporary_path, ROOT)
                 simulation = (
                     f"scene1 --placement={placement} --delta={delta_label} "
                     f"--traceFile=trace/scene1.tcl --alertTrace={temp_rel} "
-                    f"--alertProbability={ALERT_PROBABILITY} --RngRun={run}"
+                    f"--alertProbability={alert_probability} --RngRun={run}"
                 )
                 final_path = os.path.join(
                     batch_dir,
@@ -143,10 +228,10 @@ def main():
     elapsed = time.perf_counter() - batch_start
     print(f"Batch took: {format_duration(elapsed)}")
     print("Placement  Delta (m)  Runs  Total time  Average/run")
-    for placement in PLACEMENTS:
-        for delta in DELTAS:
+    for placement in placements:
+        for delta in deltas:
             times = case_times[(placement, delta)]
-            delta_label = '0' if delta == 0 else f'{delta:+d}'
+            delta_label = format_delta(delta)
             total = sum(times)
             average = total / len(times) if times else 0.0
             print(f"{placement:<10} {delta_label:>8} {len(times):>5} "

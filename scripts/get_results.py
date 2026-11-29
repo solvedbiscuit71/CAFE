@@ -13,7 +13,7 @@ TRACE_NAME_RE = re.compile(
     r'-a-(?P<availability>[0-9.]+)-run-(?P<run>[0-9]+)\.csv$'
 )
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TRACE_DIR = os.path.join(ROOT, 'trace')
+TRACE_DIR = os.path.join(ROOT, 'trace', 'scene')
 
 
 def fail(message):
@@ -235,7 +235,7 @@ def main():
     parser.add_argument(
         'folder', nargs='?',
         help="Folder containing g-<0|1>-p-<probability>-a-<availability>-run-<run>.csv "
-             "(omit to choose interactively from trace/ subfolders)",
+             "(omit to choose interactively from trace/scene/ subfolders)",
     )
     args = parser.parse_args()
 
