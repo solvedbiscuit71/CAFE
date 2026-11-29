@@ -152,8 +152,7 @@ Forwarder::onIncomingInterest(const Interest& interest, const FaceEndpoint& ingr
 
   const auto forwardingMode = ns3::caf::GetForwardingMode();
   if (ingress.face.getScope() == ndn::nfd::FACE_SCOPE_NON_LOCAL &&
-      (forwardingMode == ns3::caf::FORWARDING_PUSH_VNDN ||
-       forwardingMode == ns3::caf::FORWARDING_DCN_ROUNDABOUT) &&
+      forwardingMode == ns3::caf::FORWARDING_PUSH_VNDN &&
       ns3::caf::EmergencyAlertPrefix().isPrefixOf(interest.getName())) {
     return;
   }

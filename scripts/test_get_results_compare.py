@@ -33,7 +33,7 @@ def cases():
             })
         for forwarding, availability in (
             ('broadcast', 0.0), ('push-vndn', 0.0),
-            ('push-vndn', 1.0), ('dcn-roundabout', 0.0),
+            ('push-vndn', 1.0),
         ):
             result.append({
                 'probability': probability, 'availability': availability,
@@ -168,7 +168,7 @@ class ComparisonResultsTests(unittest.TestCase):
 
             with open(os.path.join(folder, 'benchmark-results.csv'), newline='', encoding='utf-8') as source:
                 rows = list(csv.DictReader(source))
-            self.assertEqual(len(rows), 21)
+            self.assertEqual(len(rows), 18)
             geocast = next(row for row in rows if row['probability'] == '0.5'
                            and row['availability'] == '0' and row['forwarding'] == 'geocast')
             self.assertEqual(geocast['generated_alerts'], '2')
@@ -185,7 +185,7 @@ class ComparisonResultsTests(unittest.TestCase):
 
             with open(os.path.join(folder, 'benchmark-paired.csv'), newline='', encoding='utf-8') as source:
                 paired = list(csv.DictReader(source))
-            self.assertEqual(len(paired), 90)
+            self.assertEqual(len(paired), 75)
             contrast = next(row for row in paired if row['probability'] == '0.5'
                             and row['left_forwarding'] == 'geocast'
                             and row['left_availability'] == '0'

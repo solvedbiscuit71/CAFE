@@ -17,8 +17,8 @@ RNG_SEED = 1
 RNG_RUN_BASE = 46
 DEFAULT_CONFIG = os.path.join(ROOT, 'scripts', 'scene.json')
 CASE_KEYS = frozenset(('probability', 'availability', 'mode', 'runs'))
-MODES = ('geocast', 'broadcast', 'push-vndn', 'dcn-roundabout')
-COMPARISON_MODES = frozenset(('push-vndn', 'dcn-roundabout'))
+MODES = ('geocast', 'broadcast', 'push-vndn')
+COMPARISON_MODES = frozenset(('push-vndn',))
 EXPECTED_FLOWS = 24
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -214,8 +214,6 @@ def load_config(path):
 
         if not isinstance(mode, str) or mode not in MODES:
             fail(f"Invalid config {path}: {label}.mode must be one of {', '.join(MODES)}")
-        if mode == 'dcn-roundabout' and availability != 0.0:
-            fail(f"Invalid config {path}: {label}.dcn-roundabout requires availability 0")
 
         if isinstance(runs, bool) or not isinstance(runs, int) or runs < 1:
             fail(f"Invalid config {path}: {label}.runs must be an integer >= 1")

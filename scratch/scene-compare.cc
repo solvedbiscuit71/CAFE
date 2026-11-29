@@ -127,7 +127,7 @@ main (int argc, char *argv[])
   cmd.AddValue("batchProgressCurrent", "Current batch simulation number", batchProgressCurrent);
   cmd.AddValue("batchProgressTotal", "Total batch simulation count", batchProgressTotal);
   cmd.AddValue("alertTrace", "CSV alert trace output path (empty disables tracing)", alertTraceFile);
-  cmd.AddValue("forwarding", "Alert forwarding mode (geocast|broadcast|push-vndn|dcn-roundabout)", forwarding);
+  cmd.AddValue("forwarding", "Alert forwarding mode (geocast|broadcast|push-vndn)", forwarding);
   cmd.AddValue("benchmark", "Enable paired comparison workload and tracing", benchmark);
   cmd.AddValue("mobilityTrace", "ns-2 mobility trace path", mobilityTraceFile);
   cmd.Parse (argc, argv);
@@ -145,25 +145,19 @@ main (int argc, char *argv[])
     caf::SetForwardingMode(caf::FORWARDING_BROADCAST);
   } else if (forwarding == "push-vndn") {
     caf::SetForwardingMode(caf::FORWARDING_PUSH_VNDN);
-  } else if (forwarding == "dcn-roundabout") {
-    caf::SetForwardingMode(caf::FORWARDING_DCN_ROUNDABOUT);
   } else {
     std::cerr << "Unknown forwarding mode: " << forwarding
-              << " (expected geocast|broadcast|push-vndn|dcn-roundabout)" << std::endl;
+              << " (expected geocast|broadcast|push-vndn)" << std::endl;
     return 1;
   }
 
-  const bool isComparator = forwarding == "push-vndn" || forwarding == "dcn-roundabout";
+  const bool isComparator = forwarding == "push-vndn";
   if (isComparator && !benchmark) {
-    std::cerr << "push-vndn and dcn-roundabout require --benchmark" << std::endl;
+    std::cerr << "push-vndn requires --benchmark" << std::endl;
     return 1;
   }
   if (isComparator && enableHello) {
     std::cerr << "Hello is not supported by comparison forwarding modes" << std::endl;
-    return 1;
-  }
-  if (forwarding == "dcn-roundabout" && availability != 0.0) {
-    std::cerr << "dcn-roundabout requires --availability=0" << std::endl;
     return 1;
   }
   if (benchmark && alertTraceFile.empty()) {
@@ -402,6 +396,7 @@ main (int argc, char *argv[])
         Ptr<caf::Context> ctx = node->GetObject<caf::Context>();
         if (ctx && ctx->GetNodeStatus() == caf::NODE_STATUS_ACTIVE) {
           ctx->GetAlertStore()->SetMaxSize(numVehicles);
+          ctx->GetBeaconStore()->SetMaxSize(numVehicles);
         }
       }
     }

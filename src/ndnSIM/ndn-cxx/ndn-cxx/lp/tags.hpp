@@ -22,7 +22,7 @@
 #ifndef NDN_CXX_LP_TAGS_HPP
 #define NDN_CXX_LP_TAGS_HPP
 
-#include "lp/sender-position-tag.hpp"
+#include "ndn-cxx/lp/sender-position-tag.hpp"
 #include "ndn-cxx/lp/cache-policy.hpp"
 #include "ndn-cxx/lp/empty-value.hpp"
 #include "ndn-cxx/lp/geo-tag.hpp"

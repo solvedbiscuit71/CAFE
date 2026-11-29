@@ -409,6 +409,13 @@ GenericLinkService::decodeInterest(const Block& netPkt, const lp::Packet& firstP
     interest->setTag(make_shared<lp::GeoTag>(firstPkt.get<lp::GeoTagField>()));
   }
 
+  if (firstPkt.has<lp::SenderTypeField>()) {
+    interest->setTag(make_shared<lp::SenderTypeTag>(firstPkt.get<lp::SenderTypeField>()));
+  }
+  if (firstPkt.has<lp::SenderPositionField>()) {
+    interest->setTag(make_shared<lp::SenderPositionTag>(firstPkt.get<lp::SenderPositionField>()));
+  }
+
   if (firstPkt.has<lp::NextHopFaceIdField>()) {
     if (m_options.allowLocalFields) {
       interest->setTag(make_shared<lp::NextHopFaceIdTag>(firstPkt.get<lp::NextHopFaceIdField>()));

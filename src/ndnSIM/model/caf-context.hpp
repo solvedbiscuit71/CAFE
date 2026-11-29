@@ -27,7 +27,6 @@
 #include "ns3/node-container.h"
 #include "ns3/node.h"
 #include "ns3/object.h"
-#include "ns3/random-variable-stream.h"
 #include "ns3/traced-callback.h"
 
 #include <boost/bimap.hpp>
@@ -62,7 +61,6 @@ enum ForwardingMode : uint8_t {
   FORWARDING_GEOBROADCAST = 0,
   FORWARDING_BROADCAST = 1,
   FORWARDING_PUSH_VNDN = 2,
-  FORWARDING_DCN_ROUNDABOUT = 3,
 };
 
 /**
@@ -166,6 +164,7 @@ public:
     : m_type(NODE_TYPE_NONE),
       m_status(NODE_STATUS_UNKNOWN),
       m_alertStore(100),
+      m_beaconStore(100),
       m_isRsuAvailable(false),
       m_txRadius(caf::defaultTxRadius),
       m_txRate(caf::defaultTxRate) {}
@@ -190,8 +189,8 @@ public:
   double GetTxRate() const { return m_txRate; }
   
   AlertStore* GetAlertStore() { return &m_alertStore; };
+  AlertStore* GetBeaconStore() { return &m_beaconStore; }
   DeferredRegistry* GetDeferredRegistry() { return &m_registry; };
-  double GetDcnJitterMs(uint32_t nodeId, double lower, double upper);
   void EmitAlertIncoming(uint32_t nodeId, const ndn::Name& name) { m_alertIncoming(nodeId, name); }
   void EmitAlertDuplicate(uint32_t nodeId, const ndn::Name& name) { m_alertDuplicate(nodeId, name); }
   void EmitAlertOutgoing(uint32_t nodeId, const ndn::Name& name, uint64_t faceId, NodeType nodeType)
@@ -207,8 +206,9 @@ private:
   NodeStatus m_status;
   FaceIdContextMap m_faceContextMap;
   AlertStore m_alertStore;
+  // Membership-only store for /alert/push-vndn/beacon names; sender fields are unused.
+  AlertStore m_beaconStore;
   DeferredRegistry m_registry;
-  Ptr<UniformRandomVariable> m_dcnJitter;
   bool m_isRsuAvailable;
   double m_txRadius;
   double m_txRate;

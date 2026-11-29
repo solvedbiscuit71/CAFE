@@ -3,6 +3,7 @@
 #include "helper/ndn-app-helper.hpp"
 #include "helper/caf-stack-helper.hpp"
 #include "ndn-cxx/lp/sender-position-tag.hpp"
+#include "ndn-cxx/lp/tags.hpp"
 #include "model/caf-alert-names.hpp"
 #include "model/caf-context.hpp"
 #include "model/caf-zor.hpp"
@@ -16,7 +17,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -72,7 +72,6 @@ static Ptr<Node> g_relay;
 static Ptr<Node> g_receiver;
 static Ptr<Node> g_outOfScope;
 static Ptr<Node> g_rsu;
-static bool g_isPush = false;
 
 std::string
 keyOf(const ::ndn::Name& name)
@@ -133,12 +132,6 @@ void
 RecordProduced(Ptr<ndn::App>, std::shared_ptr<const ::ndn::Data> data, uint32_t)
 {
   g_producedNames.push_back(data->getName());
-  if (!g_isPush && g_producedNames.size() == 2) {
-    // Deliver a real duplicate while the relay's DCN timer is still pending.
-    Simulator::Schedule(MilliSeconds(1), [data] {
-      g_sourceWirelessFace->sendData(*data);
-    });
-  }
 }
 
 ::ndn::Name
@@ -165,8 +158,9 @@ MakeAlertData(const ::ndn::Name& name)
   ::ndn::EncodingBuffer signature(estimator.appendVarNumber(0), 0);
   signature.appendVarNumber(0);
   data->setSignatureValue(signature.getBuffer());
+  const auto position = g_source->GetObject<MobilityModel>()->GetPosition();
   data->setTag(std::make_shared<ndn::lp::SenderPositionTag>(
-    std::make_tuple(0.0, 0.0, 0.0)));
+    std::make_tuple(position.x, position.y, position.z)));
   data->wireEncode();
   return data;
 }
@@ -179,7 +173,12 @@ SendBeacon(const ::ndn::Name& dataName)
   ::ndn::Interest beacon(beaconName);
   beacon.setCanBePrefix(false);
   beacon.setMustBeFresh(false);
-  beacon.setInterestLifetime(::ndn::time::milliseconds(20));
+  beacon.setInterestLifetime(::ndn::time::milliseconds(caf::pushBeaconLifetimeMs));
+  beacon.setHopLimit(caf::pushBeaconHopLimit);
+  beacon.setTag(std::make_shared<ndn::lp::SenderTypeTag>(caf::NODE_TYPE_VEHICLE));
+  const auto position = g_source->GetObject<MobilityModel>()->GetPosition();
+  beacon.setTag(std::make_shared<ndn::lp::SenderPositionTag>(
+    std::make_tuple(position.x, position.y, position.z)));
   g_sourceWirelessFace->sendInterest(beacon);
 }
 
@@ -204,7 +203,7 @@ ProbeMismatchedData()
   const auto dataName = MakeAlertName(g_source->GetId(), 102, Simulator::Now().GetNanoSeconds());
   g_probeNames.push_back(dataName);
   SendBeacon(beaconName);
-  Simulator::Schedule(MilliSeconds(1), &SendData, dataName);
+  Simulator::Schedule(MilliSeconds(caf::pushDataLeadTimeMs), &SendData, dataName);
 }
 
 void
@@ -213,7 +212,7 @@ ProbeExpiredBeacon()
   const auto dataName = MakeAlertName(g_source->GetId(), 103, Simulator::Now().GetNanoSeconds());
   g_probeNames.push_back(dataName);
   SendBeacon(dataName);
-  Simulator::Schedule(MilliSeconds(25), &SendData, dataName);
+  Simulator::Schedule(MilliSeconds(caf::pushBeaconLifetimeMs + 25), &SendData, dataName);
 }
 
 bool
@@ -236,10 +235,11 @@ AssertCanonicalBenchmarkName(const ::ndn::Name& name)
   const auto& prefix = caf::EmergencyAlertPrefix();
   NS_ABORT_MSG_IF(!prefix.isPrefixOf(name) || name.size() != prefix.size() + 4,
                   "Producer did not emit the canonical benchmark alert name: " << name);
-  NS_ABORT_MSG_IF(!name[prefix.size() + 1].isSequenceNumber() ||
+  NS_ABORT_MSG_IF(!name[prefix.size()].isNumber() ||
+                  !name[prefix.size() + 1].isSequenceNumber() ||
                   !name[prefix.size() + 2].isVersion() ||
                   !name[prefix.size() + 3].isZoR(),
-                  "Benchmark alert name has untyped sequence/version/ZoR components: " << name);
+                  "Benchmark alert name has untyped number/sequence/version/ZoR components: " << name);
 }
 
 void
@@ -255,40 +255,52 @@ VerifyPush()
   const auto receiverId = g_receiver->GetId();
   const auto outOfScopeId = g_outOfScope->GetId();
   const auto rsuId = g_rsu->GetId();
-  const auto dataKey = keyOf(name);
   ::ndn::Name beaconName = caf::PushBeaconPrefix();
   beaconName.append(name);
 
-  NS_ABORT_MSG_IF(countFor(g_traceCounts.outBeacons, sourceId, beaconName) != 1,
-                  "Push source must emit exactly one beacon for its Data");
-  NS_ABORT_MSG_IF(countFor(g_traceCounts.outData, sourceId, name) != 1,
-                  "Push source must emit exactly one Data transmission");
-  for (uint32_t nodeId : {relayId, receiverId, outOfScopeId, rsuId}) {
-    NS_ABORT_MSG_IF(countFor(g_traceCounts.outData, nodeId, name) != 0,
-                    "Push Data must not be retransmitted by a receiver");
-  }
-  NS_ABORT_MSG_IF(countFor(g_traceCounts.inBeacons, relayId, beaconName) != 1 ||
-                  countFor(g_traceCounts.inBeacons, rsuId, beaconName) != 1 ||
-                  countFor(g_traceCounts.inBeacons, outOfScopeId, beaconName) != 1,
-                  "One-hop Push beacon was not received exactly once by in-range nodes");
-  NS_ABORT_MSG_IF(countFor(g_traceCounts.inBeacons, receiverId, beaconName) != 0,
-                  "75 m receiver unexpectedly received the source beacon");
-  NS_ABORT_MSG_IF(countFor(g_traceCounts.inData, relayId, name) != 1 ||
-                  countFor(g_traceCounts.inData, rsuId, name) != 1 ||
-                  countFor(g_traceCounts.inData, outOfScopeId, name) != 1 ||
-                  countFor(g_traceCounts.inData, receiverId, name) != 0,
-                  "Push Data did not remain one-hop within the 50 m radio range");
-  NS_ABORT_MSG_IF(countFor(g_receipts, relayId, name) != 1 ||
-                  countFor(g_receipts, receiverId, name) != 0 ||
-                  countFor(g_receipts, outOfScopeId, name) != 0,
-                  "Push alert application receipt does not match the scoped one-hop result");
-  NS_ABORT_MSG_IF(countFor(g_traceCounts.outData, rsuId, name) != 0 ||
+  NS_ABORT_MSG_IF(countFor(g_traceCounts.outBeacons, sourceId, beaconName) != 1 ||
+                  countFor(g_traceCounts.outBeacons, relayId, beaconName) != 1 ||
+                  countFor(g_traceCounts.outBeacons, receiverId, beaconName) != 1 ||
+                  countFor(g_traceCounts.outBeacons, outOfScopeId, beaconName) != 0 ||
                   countFor(g_traceCounts.outBeacons, rsuId, beaconName) != 0,
-                  "Passive Push RSU unexpectedly originated or relayed traffic");
+                  "Push beacon origination counts source="
+                  << countFor(g_traceCounts.outBeacons, sourceId, beaconName)
+                  << " relay=" << countFor(g_traceCounts.outBeacons, relayId, beaconName)
+                  << " receiver=" << countFor(g_traceCounts.outBeacons, receiverId, beaconName)
+                  << " outOfScope=" << countFor(g_traceCounts.outBeacons, outOfScopeId, beaconName)
+                  << " rsu=" << countFor(g_traceCounts.outBeacons, rsuId, beaconName));
+  for (uint32_t nodeId : {relayId, receiverId, outOfScopeId, rsuId}) {
+    NS_ABORT_MSG_IF(countFor(g_traceCounts.inBeacons, nodeId, beaconName) < 1,
+                    "Push beacon did not reach every in-range fixture node");
+  }
+  NS_ABORT_MSG_IF(countFor(g_traceCounts.outData, sourceId, name) != 1 ||
+                  countFor(g_traceCounts.outData, relayId, name) != 1 ||
+                  countFor(g_traceCounts.outData, receiverId, name) != 1 ||
+                  countFor(g_traceCounts.outData, outOfScopeId, name) != 0 ||
+                  countFor(g_traceCounts.outData, rsuId, name) != 0,
+                  "Push Data origination counts source=" << countFor(g_traceCounts.outData, sourceId, name)
+                  << " relay=" << countFor(g_traceCounts.outData, relayId, name)
+                  << " receiver=" << countFor(g_traceCounts.outData, receiverId, name)
+                  << " outOfScope=" << countFor(g_traceCounts.outData, outOfScopeId, name)
+                  << " rsu=" << countFor(g_traceCounts.outData, rsuId, name)
+                  << " inRelay=" << countFor(g_traceCounts.inData, relayId, name)
+                  << " inReceiver=" << countFor(g_traceCounts.inData, receiverId, name)
+                  << " receiptRelay=" << countFor(g_receipts, relayId, name)
+                  << " receiptReceiver=" << countFor(g_receipts, receiverId, name));
+  for (uint32_t nodeId : {relayId, receiverId, outOfScopeId, rsuId}) {
+    NS_ABORT_MSG_IF(countFor(g_traceCounts.inData, nodeId, name) < 1,
+                    "Push Data did not reach every in-range fixture node");
+  }
+  NS_ABORT_MSG_IF(countFor(g_receipts, relayId, name) != 1 ||
+                  countFor(g_receipts, receiverId, name) != 1 ||
+                  countFor(g_receipts, outOfScopeId, name) != 0 ||
+                  countFor(g_receipts, sourceId, name) != 0,
+                  "Push application receipts do not match the in-ZoR target set");
   NS_ABORT_MSG_IF(!HasCachedData(g_rsu, name),
-                  "Passive Push RSU did not cache the accepted one-hop Data");
+                  "Passive Push RSU did not cache accepted Data");
 
-  NS_ABORT_MSG_IF(g_probeNames.size() != 3, "Push negative-probe fixture did not run all probes");
+  NS_ABORT_MSG_IF(g_probeNames.size() != 3,
+                  "Push negative-probe fixture did not run all probes");
   for (const auto& probeName : g_probeNames) {
     AssertCanonicalBenchmarkName(probeName);
     for (uint32_t nodeId : {relayId, receiverId, outOfScopeId, rsuId}) {
@@ -300,56 +312,11 @@ VerifyPush()
     NS_ABORT_MSG_IF(HasCachedData(g_rsu, probeName),
                     "A rejected Push probe was incorrectly cached by the RSU");
   }
-  NS_ABORT_MSG_IF(countFor(g_traceCounts.inData, relayId, g_probeNames[0]) != 1 ||
-                  countFor(g_traceCounts.inData, relayId, g_probeNames[1]) != 1 ||
-                  countFor(g_traceCounts.inData, relayId, g_probeNames[2]) != 1,
-                  "Push negative probes did not reach the relay for rejection checks");
-  NS_ABORT_MSG_IF(dataKey.empty(), "Unexpected empty Push alert name");
-}
-
-void
-VerifyDcn()
-{
-  NS_ABORT_MSG_IF(g_producedNames.size() != 2,
-                  "DCN fixture expected two real producer Data packets");
-  const auto& deliveredName = g_producedNames[0];
-  const auto& cancelledName = g_producedNames[1];
-  const auto staleName = MakeAlertName(g_source->GetId(), 999, 0);
-  AssertCanonicalBenchmarkName(deliveredName);
-  AssertCanonicalBenchmarkName(cancelledName);
-  AssertCanonicalBenchmarkName(staleName);
-
-  const auto relayId = g_relay->GetId();
-  const auto receiverId = g_receiver->GetId();
-  const auto outOfScopeId = g_outOfScope->GetId();
-  NS_ABORT_MSG_IF(countFor(g_traceCounts.inData, relayId, deliveredName) != 2 ||
-                  countFor(g_traceCounts.outData, relayId, deliveredName) != 1 ||
-                  countFor(g_traceCounts.inData, receiverId, deliveredName) != 1 ||
-                  countFor(g_traceCounts.outData, receiverId, deliveredName) != 1,
-                  "Real DCN producer alert did not traverse the (0,0) -> (40,0) -> (75,0) path: relay in="
-                  << countFor(g_traceCounts.inData, relayId, deliveredName)
-                  << " relay out=" << countFor(g_traceCounts.outData, relayId, deliveredName)
-                  << " receiver in=" << countFor(g_traceCounts.inData, receiverId, deliveredName));
-  NS_ABORT_MSG_IF(countFor(g_receipts, relayId, deliveredName) != 1 ||
-                  countFor(g_receipts, receiverId, deliveredName) != 1 ||
-                  countFor(g_receipts, g_source->GetId(), deliveredName) != 0 ||
-                  countFor(g_traceCounts.inData, g_source->GetId(), deliveredName) != 1 ||
-                  countFor(g_traceCounts.outData, g_source->GetId(), deliveredName) != 1,
-                  "First DCN alert did not produce exactly one relay and receiver application receipt");
-  NS_ABORT_MSG_IF(countFor(g_receipts, outOfScopeId, deliveredName) != 0 ||
-                  countFor(g_traceCounts.outData, outOfScopeId, deliveredName) != 0,
-                  "Out-of-scope node received or relayed the DCN alert");
-
-  NS_ABORT_MSG_IF(countFor(g_traceCounts.inData, relayId, cancelledName) != 2 ||
-                  countFor(g_receipts, relayId, cancelledName) != 1 ||
-                  countFor(g_traceCounts.outData, relayId, cancelledName) != 0 ||
-                  countFor(g_traceCounts.inData, receiverId, cancelledName) != 0 ||
-                  countFor(g_receipts, receiverId, cancelledName) != 0,
-                  "Duplicate DCN copy did not cancel pending relay after one local app receipt");
-  NS_ABORT_MSG_IF(countFor(g_traceCounts.inData, relayId, staleName) != 1 ||
-                  countFor(g_receipts, relayId, staleName) != 0 ||
-                  countFor(g_traceCounts.outData, relayId, staleName) != 0,
-                  "DCN accepted an alert with a stale creation timestamp");
+  for (const auto& probeName : g_probeNames) {
+    NS_ABORT_MSG_IF(countFor(g_traceCounts.inData, relayId, probeName) != 1,
+                    "Push negative probe did not reach the relay for rejection: " << probeName
+                    << " count=" << countFor(g_traceCounts.inData, relayId, probeName));
+  }
 }
 
 void
@@ -384,14 +351,14 @@ InstallConsumers(const NodeContainer& nodes)
 }
 
 void
-InstallProducer(bool pushMode)
+InstallProducer()
 {
   ndn::AppHelper producer("ns3::ndn::RandomAlertProducer");
   producer.SetAttribute("StartTime", TimeValue(Seconds(1)));
-  producer.SetAttribute("StopTime", TimeValue(pushMode ? Seconds(1.1) : Seconds(4.5)));
+  producer.SetAttribute("StopTime", TimeValue(Seconds(1.1)));
   producer.SetAttribute("Prefix", StringValue(
     "/alert/emergency/veh/" + std::to_string(g_source->GetId())));
-  producer.SetAttribute("Interval", TimeValue(pushMode ? Seconds(10) : Seconds(2)));
+  producer.SetAttribute("Interval", TimeValue(Seconds(10)));
   producer.SetAttribute("PayloadSize", UintegerValue(64));
   producer.SetAttribute("Threshold", DoubleValue(1.0));
 
@@ -443,10 +410,9 @@ IsContextFace(Ptr<Node> node, const std::string& faceName)
 }
 
 void
-RunFixture(bool pushMode)
+RunPushFixture()
 {
-  g_isPush = pushMode;
-  caf::SetForwardingMode(pushMode ? caf::FORWARDING_PUSH_VNDN : caf::FORWARDING_DCN_ROUNDABOUT);
+  caf::SetForwardingMode(caf::FORWARDING_PUSH_VNDN);
   g_scope = std::make_shared<caf::PolygonZoR>(std::vector<caf::Point>{
     {-5, -5}, {80, -5}, {80, 5}, {-5, 5}
   });
@@ -457,29 +423,29 @@ RunFixture(bool pushMode)
   g_relay = vehicles.Get(1);
   g_receiver = vehicles.Get(2);
   g_outOfScope = vehicles.Get(3);
-  AddMobility(g_source, Vector(0, 0, 0));
-  AddMobility(g_relay, Vector(40, 0, 0));
-  AddMobility(g_receiver, Vector(75, 0, 0));
+  AddMobility(g_source, Vector(-40, 0, 0));
+  AddMobility(g_relay, Vector(0, 0, 0));
+  AddMobility(g_receiver, Vector(40, 0, 0));
   AddMobility(g_outOfScope, Vector(0, 40, 0));
   caf::setupContext(vehicles, [](Ptr<caf::Context> context) {
     context->SetNodeType(caf::NODE_TYPE_VEHICLE);
     context->SetNodeStatus(caf::NODE_STATUS_ACTIVE);
-    context->GetAlertStore()->SetMaxSize(4);
+    context->GetAlertStore()->SetMaxSize(16);
+    context->GetBeaconStore()->SetMaxSize(16);
   });
 
-  NodeContainer allNodes = vehicles;
   NodeContainer rsus;
-  if (pushMode) {
-    rsus.Create(1);
-    g_rsu = rsus.Get(0);
-    AddMobility(g_rsu, Vector(0, 5, 0));
-    caf::setupContext(rsus, [](Ptr<caf::Context> context) {
-      context->SetNodeType(caf::NODE_TYPE_RSU);
-      context->SetNodeStatus(caf::NODE_STATUS_ACTIVE);
-      context->GetAlertStore()->SetMaxSize(4);
-    });
-    allNodes.Add(rsus);
-  }
+  rsus.Create(1);
+  g_rsu = rsus.Get(0);
+  AddMobility(g_rsu, Vector(0, 5, 0));
+  caf::setupContext(rsus, [](Ptr<caf::Context> context) {
+    context->SetNodeType(caf::NODE_TYPE_RSU);
+    context->SetNodeStatus(caf::NODE_STATUS_ACTIVE);
+    context->GetAlertStore()->SetMaxSize(16);
+    context->GetBeaconStore()->SetMaxSize(16);
+  });
+  NodeContainer allNodes = vehicles;
+  allNodes.Add(rsus);
 
   InstallWireless(allNodes);
   caf::StackHelper stack;
@@ -487,16 +453,13 @@ RunFixture(bool pushMode)
   stack.setStartTime(Seconds(0));
   stack.Install(allNodes, true, 16);
 
-  const auto primaryFace = pushMode ? caf::Context::V2X_FACE : caf::Context::V2V_FACE;
+  const auto primaryFace = caf::Context::V2X_FACE;
   NS_ABORT_MSG_IF(!IsContextFace(g_source, primaryFace) ||
                   !IsContextFace(g_relay, primaryFace) ||
                   !IsContextFace(g_receiver, primaryFace) ||
-                  !IsContextFace(g_outOfScope, primaryFace),
-                  "Comparison nodes are missing the expected shared wireless face");
-  if (pushMode) {
-    NS_ABORT_MSG_IF(!IsContextFace(g_rsu, caf::Context::V2X_FACE),
-                    "Passive Push RSU is missing its shared V2X face");
-  }
+                  !IsContextFace(g_outOfScope, primaryFace) ||
+                  !IsContextFace(g_rsu, primaryFace),
+                  "Comparison nodes are missing the expected shared V2X face");
   auto sourceContext = g_source->GetObject<caf::Context>();
   const auto sourceFaceId = sourceContext->GetFaceIdFor(primaryFace);
   g_sourceWirelessFace = ndn::L3Protocol::getL3Protocol(g_source)->getFaceById(sourceFaceId);
@@ -508,24 +471,14 @@ RunFixture(bool pushMode)
   consumers.Add(g_receiver);
   consumers.Add(g_outOfScope);
   InstallConsumers(consumers);
-  InstallProducer(pushMode);
+  InstallProducer();
 
-  if (pushMode) {
-    Simulator::Schedule(Seconds(2), &ProbeDataAlone);
-    Simulator::Schedule(Seconds(3), &ProbeMismatchedData);
-    Simulator::Schedule(Seconds(4), &ProbeExpiredBeacon);
-    Simulator::Schedule(Seconds(6), &VerifyPush);
-  }
-  else {
-    Simulator::Schedule(Seconds(12), std::function<void()>([] {
-      const auto staleName = MakeAlertName(g_source->GetId(), 999, 0);
-      g_probeNames.push_back(staleName);
-      SendData(staleName);
-    }));
-    Simulator::Schedule(Seconds(13), &VerifyDcn);
-  }
+  Simulator::Schedule(Seconds(2), &ProbeDataAlone);
+  Simulator::Schedule(Seconds(3), &ProbeMismatchedData);
+  Simulator::Schedule(Seconds(4), &ProbeExpiredBeacon);
+  Simulator::Schedule(Seconds(6), &VerifyPush);
 
-  Simulator::Stop(Seconds(pushMode ? 7 : 14));
+  Simulator::Stop(Seconds(7));
   Simulator::Run();
   Simulator::Destroy();
 }
@@ -546,14 +499,8 @@ ComparisonAlertConsumer::doReceive(std::shared_ptr<const ::ndn::Data> data)
 } // namespace ns3
 
 int
-main(int argc, char* argv[])
+main()
 {
-  std::string mode;
-  ns3::CommandLine cmd;
-  cmd.AddValue("mode", "Comparison path to test: push-vndn or dcn-roundabout", mode);
-  cmd.Parse(argc, argv);
-  NS_ABORT_MSG_IF(mode != "push-vndn" && mode != "dcn-roundabout",
-                  "Specify --mode=push-vndn or --mode=dcn-roundabout");
-  ns3::RunFixture(mode == "push-vndn");
+  ns3::RunPushFixture();
   return 0;
 }

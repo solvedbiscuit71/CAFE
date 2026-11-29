@@ -6,6 +6,7 @@
 #define CAF_ALERT_NAMES_HPP
 
 #include <ndn-cxx/name.hpp>
+#include <cstdint>
 
 namespace ns3 {
 namespace caf {
@@ -23,6 +24,14 @@ PushBeaconPrefix()
   static const ndn::Name prefix("/alert/push-vndn/beacon");
   return prefix;
 }
+
+inline constexpr uint8_t pushBeaconHopLimit = 16;
+inline constexpr uint32_t pushBeaconLifetimeMs = 100;
+inline constexpr uint32_t pushDataLeadTimeMs = 5;
+inline constexpr uint32_t pushDataMaxAgeMs = 10000;
+inline constexpr uint8_t pushDataMaxHopCount = 16;
+inline constexpr double pushRelayBaseDelayMs = 0.25;
+inline constexpr double pushRelayDistanceDelayMs = 0.75;
 
 } // namespace caf
 } // namespace ns3

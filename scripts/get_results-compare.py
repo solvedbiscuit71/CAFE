@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate and summarize paired benchmark comparison traces."""
+"""Validate and summarize paired push-VNDN comparison traces."""
 
 import argparse
 import csv
@@ -17,7 +17,7 @@ from decimal import Decimal, InvalidOperation
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from get_results import compute_moe
 
-FORWARDINGS = ('geocast', 'broadcast', 'push-vndn', 'dcn-roundabout')
+FORWARDINGS = ('geocast', 'broadcast', 'push-vndn')
 DELIVERY_METRICS = ('pdr_pct', 'psr_pct', 'delay_ms', 'duplicate_pct', 'failure_pct')
 TX_CATEGORIES = ('data_wifi', 'data_wired', 'beacon_wifi', 'hello_wifi')
 EVENTS = frozenset((
@@ -90,8 +90,6 @@ def load_manifest(folder):
         key = (fmt(probability), fmt(availability), forwarding)
         if key in case_keys:
             fail(f"Invalid benchmark.json: duplicate case {key}")
-        if forwarding == 'dcn-roundabout' and availability != 0.0:
-            fail("Invalid benchmark.json: dcn-roundabout requires availability 0")
         case_keys.add(key)
     if any(isinstance(manifest.get(key), bool) for key in ('requested_seed', 'run_seed_base')) \
             or manifest.get('requested_seed') != 1 or manifest.get('run_seed_base') != 46:
@@ -466,7 +464,6 @@ def paired_rows(manifest, run_results):
     contrasts = (
         ('geocast', 0.0, 'broadcast', 0.0),
         ('geocast', 0.0, 'push-vndn', 0.0),
-        ('geocast', 0.0, 'dcn-roundabout', 0.0),
         ('geocast', 0.5, 'geocast', 0.0),
         ('geocast', 1.0, 'geocast', 0.0),
         ('geocast', 1.0, 'push-vndn', 1.0),
@@ -523,7 +520,7 @@ def publish_csv_pair(folder, outputs):
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Validate benchmark.json and summarize paired roundabout comparison traces.'
+        description='Validate benchmark.json and summarize paired push-VNDN comparison traces.'
     )
     parser.add_argument('folder', help='benchmark folder containing benchmark.json and b-*.csv')
     args = parser.parse_args()
