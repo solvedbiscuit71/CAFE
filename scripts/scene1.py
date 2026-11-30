@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import subprocess
+import shlex
 import sys
 import tempfile
 import time
@@ -196,14 +197,18 @@ def main():
             for delta in deltas:
                 delta_label = format_delta(delta)
                 trace_fd, temporary_path = tempfile.mkstemp(
-                    prefix='.scene1Trace-', suffix='.csv', dir=batch_dir)
+                    prefix='.scene1Trace-', suffix='.csv', dir=trace_root)
                 os.close(trace_fd)
                 temp_rel = os.path.relpath(temporary_path, ROOT)
-                simulation = (
-                    f"scene1 --placement={placement} --delta={delta_label} "
-                    f"--traceFile=trace/scene1.tcl --alertTrace={temp_rel} "
-                    f"--alertProbability={alert_probability} --RngRun={run}"
-                )
+                simulation_args = [
+                    'scene1',
+                    f'--placement={placement}',
+                    f'--delta={delta_label}',
+                    '--traceFile=trace/scene1.tcl',
+                    f'--alertTrace={temp_rel}',
+                    f'--alertProbability={alert_probability}',
+                    f'--RngRun={run}',
+                ]
                 final_path = os.path.join(
                     batch_dir,
                     f"scene1-{placement}-d{delta_label}-run-{run}.csv")
@@ -213,7 +218,9 @@ def main():
                 try:
                     progress = (f"{progress_bar(completed, total_runs)} "
                                 f"{placement}, delta={delta_label}, run={run}")
-                    run_command(['./waf', '--run=' + simulation], progress=progress)
+                    run_command(['./waf', '--run=' + shlex.join(simulation_args)], progress=progress)
+                    if not os.path.isfile(temporary_path) or os.path.getsize(temporary_path) == 0:
+                        fail(f"Simulation produced no nonempty alert trace for {final_path}")
                     os.replace(temporary_path, final_path)
                 finally:
                     if os.path.exists(temporary_path):

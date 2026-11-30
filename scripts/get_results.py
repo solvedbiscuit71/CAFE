@@ -1,5 +1,6 @@
 import re
 import argparse
+import importlib.util
 import os
 import math
 import sys
@@ -10,6 +11,10 @@ import statistics as stats
 # an alert is considered satisfiable if delay is less than 10ms
 TRACE_NAME_RE = re.compile(
     r'^g-(?P<geocast>[01])-p-(?P<probability>[0-9.]+)'
+    r'-a-(?P<availability>[0-9.]+)-run-(?P<run>[0-9]+)\.csv$'
+)
+BENCHMARK_TRACE_NAME_RE = re.compile(
+    r'^b-(?P<forwarding>geocast|broadcast|push-vndn)-p-(?P<probability>[0-9.]+)'
     r'-a-(?P<availability>[0-9.]+)-run-(?P<run>[0-9]+)\.csv$'
 )
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -152,8 +157,74 @@ def combine_runs(run_metrics):
         combined[metric] = stats.mean(values) if values else math.nan
         combined[f'{metric}_moe'] = compute_moe(values)
     return combined
+
+
+def load_comparison_parser():
+    parser_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'get_results-compare.py')
+    spec = importlib.util.spec_from_file_location('_get_results_compare', parser_path)
+    if spec is None or spec.loader is None:
+        fail(f"Cannot load comparison parser: {parser_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def generate_benchmark_results(trace_dir, filename):
+    comparison = load_comparison_parser()
+    manifest = comparison.load_manifest(trace_dir)
+    run_results = comparison.load_and_validate_traces(trace_dir, manifest)
+    report = []
+
+    for case in manifest['cases']:
+        probability = comparison.fmt(case['probability'])
+        availability = comparison.fmt(case['availability'])
+        forwarding = case['forwarding']
+        run_metrics = []
+        for run in range(1, case['runs'] + 1):
+            metrics = run_results[(probability, availability, forwarding, run)]['metrics']
+            run_metrics.append({
+                'pdr': metrics['pdr_pct'],
+                'psr': metrics['psr_pct'],
+                'delay': metrics['delay_ms'],
+                'duplicate_rate': metrics['duplicate_pct'],
+                'failure_rate': metrics['failure_pct'],
+            })
+
+        combined = combine_runs(run_metrics)
+        values = (
+            f"{combined['pdr']:.2f} ± {combined['pdr_moe']:.2f},"
+            f"{combined['psr']:.2f} ± {combined['psr_moe']:.2f},"
+            f"{combined['delay']:.3f} ± {combined['delay_moe']:.3f},"
+            f"{combined['duplicate_rate']:.2f},"
+            f"{combined['failure_rate']:.2f}"
+        )
+        availability_percent = f"{float(availability) * 100:g}"
+        report.append([
+            probability, availability_percent, forwarding,
+            str(combined['runs']), values,
+        ])
+
+    forwarding_order = {'broadcast': 0, 'geocast': 1, 'push-vndn': 2}
+    report.sort(key=lambda entry: (
+        float(entry[0]), float(entry[1]), forwarding_order[entry[2]]
+    ))
+    with open(filename, 'w') as file:
+        file.write('Probability,Availability (%),Forwarding,Runs,PDR (%),PSR (%),Delay (ms),Duplicate Rate (%),Failure Rate (%)\n')
+        for entry in report:
+            file.write(','.join(entry) + '\n')
     
 def generate_results(trace_dir, filename):
+    if os.path.isfile(os.path.join(trace_dir, 'benchmark.json')):
+        generate_benchmark_results(trace_dir, filename)
+        return
+
+    if any(
+        BENCHMARK_TRACE_NAME_RE.match(name)
+        for name in os.listdir(trace_dir)
+    ):
+        fail(f"Benchmark b-*.csv traces require benchmark.json in {trace_dir}")
+
     groups = defaultdict(list)
     for trace_filename in sorted(os.listdir(trace_dir)):
         trace_path = os.path.join(trace_dir, trace_filename)
@@ -207,10 +278,15 @@ def select_trace_folder():
             entries = os.listdir(path)
         except OSError as error:
             fail(f"Cannot read trace folder {path}: {error}")
-        if any(
+        has_legacy_traces = any(
             TRACE_NAME_RE.match(entry) and os.path.isfile(os.path.join(path, entry))
             for entry in entries
-        ):
+        )
+        has_benchmark_traces = os.path.isfile(os.path.join(path, 'benchmark.json')) and any(
+            BENCHMARK_TRACE_NAME_RE.match(entry) and os.path.isfile(os.path.join(path, entry))
+            for entry in entries
+        )
+        if has_legacy_traces or has_benchmark_traces:
             candidates.append(path)
     candidates.sort(key=os.path.getmtime, reverse=True)
     if not candidates:
@@ -230,11 +306,11 @@ def select_trace_folder():
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Aggregate g-*.csv alert traces and write results.csv into that folder."
+        description="Aggregate scene alert traces and write results.csv into that folder."
     )
     parser.add_argument(
         'folder', nargs='?',
-        help="Folder containing g-<0|1>-p-<probability>-a-<availability>-run-<run>.csv "
+        help="Folder containing legacy g-*.csv traces or benchmark.json with b-*.csv traces "
              "(omit to choose interactively from trace/scene/ subfolders)",
     )
     args = parser.parse_args()

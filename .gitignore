@@ -98,3 +98,4 @@ version.cache
 *.tcl
 trace/
 results.csv
+batch-logs/
