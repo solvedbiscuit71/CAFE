@@ -2,6 +2,7 @@
 #include "ns3/network-module.h"
 #include "ns3/node-container.h"
 #include "ns3/mobility-module.h"
+#include "ns3/point-to-point-helper.h"
 #include "ns3/ndnSIM-module.h"
 #include "ns3/netanim-module.h"
 
@@ -145,6 +146,12 @@ main (int argc, char *argv[])
     ctx->SetNodeType(caf::NODE_TYPE_VEHICLE);
     ctx->SetNodeStatus(caf::NODE_STATUS_ACTIVE);
   });
+
+  SetDefaultP2PConfig();
+  PointToPointHelper p2p;
+  for (uint32_t i = 1; i < numRsu; ++i) {
+    p2p.Install(rsuNodes.Get(i - 1), rsuNodes.Get(i));
+  }
 
   NodeContainer adhocNodes;
   adhocNodes.Add(rsuNodes);

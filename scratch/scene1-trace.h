@@ -28,7 +28,7 @@ public:
     : m_out(path)
   {
     if (m_out.is_open()) {
-      m_out << "event,time,node,type,status,face,name,size,reason,veh_count,x,y\n";
+      m_out << "event,time,node,type,status,face,name,size,reason,veh_count,x,y,egress_type\n";
     }
   }
 
@@ -65,7 +65,7 @@ public:
   void OnOutgoing(uint32_t nodeId, const Name& name, uint64_t faceId, caf::NodeType)
   {
     if (IsEmergency(name)) {
-      Write("out", nodeId, name.toUri(), 0, "", 0, faceId);
+      Write("out", nodeId, name.toUri(), 0, "", 0, faceId, EgressTypeOf(nodeId, faceId));
     }
   }
 
@@ -146,6 +146,30 @@ private:
     return mobility ? mobility->GetPosition() : Vector(0.0, 0.0, 0.0);
   }
 
+  static const char* EgressTypeOf(uint32_t nodeId, uint64_t faceId)
+  {
+    Ptr<Node> node = NodeList::GetNode(nodeId);
+    Ptr<caf::Context> context = node ? node->GetObject<caf::Context>() : nullptr;
+    if (!context) {
+      return "unknown";
+    }
+
+    const std::string faceContext = context->GetContextFor(faceId);
+    if (faceContext.compare(0, 4, "P2P(") == 0) {
+      return "p2p";
+    }
+    if (faceContext == caf::Context::V2I_FACE) {
+      return "v2i";
+    }
+    if (faceContext == caf::Context::V2V_FACE) {
+      return "v2v";
+    }
+    if (faceContext == caf::Context::V2X_FACE) {
+      return "v2x";
+    }
+    return "other";
+  }
+
   void WritePhy(const char* event, const std::string& context, Ptr<const Packet> packet,
                 const std::string& reason = "")
   {
@@ -157,14 +181,14 @@ private:
 
   void Write(const char* event, uint32_t nodeId, const std::string& name,
              uint32_t size = 0, const std::string& reason = "", uint32_t vehCount = 0,
-             uint64_t faceId = 0)
+             uint64_t faceId = 0, const char* egressType = "")
   {
     const Vector position = PositionOf(nodeId);
     m_out << event << ',' << std::fixed << std::setprecision(9)
           << Simulator::Now().GetSeconds() << ',' << nodeId << ',' << NodeTypeOf(nodeId) << ','
           << NodeStatusOf(nodeId) << ',' << faceId << ',' << name << ',' << size << ','
           << reason << ',' << vehCount << ',' << std::fixed << std::setprecision(3)
-          << position.x << ',' << position.y << '\n';
+          << position.x << ',' << position.y << ',' << egressType << '\n';
   }
 
   std::ofstream m_out;
