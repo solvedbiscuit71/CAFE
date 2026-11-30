@@ -109,7 +109,14 @@ parseEmergencyAlert(const Name& name, uint64_t& creationNs,
   }
 
   try {
-    (void)name[prefix.size()].toNumber();
+    // producer id is a decimal text component; Component::toNumber() only accepts
+    // value lengths 1/2/4/8, so ids such as "100" would throw and be dropped
+    const auto& producerId = name[prefix.size()];
+    if (!producerId.isGeneric() || producerId.value_size() == 0 ||
+        std::any_of(producerId.value_begin(), producerId.value_end(),
+                    [] (uint8_t digit) { return digit < '0' || digit > '9'; })) {
+      return false;
+    }
     if (!name[prefix.size() + 1].isSequenceNumber() ||
         !name[prefix.size() + 2].isVersion() ||
         !name[prefix.size() + 3].isZoR()) {
